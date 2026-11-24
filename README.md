@@ -82,23 +82,22 @@ pnpm tauri build --no-bundle  # 只出 release exe，跳过安装包
 
 ## 数据目录
 
-配置在 `%APPDATA%\com.serialtool.desktop\`：
+所有数据都在**启动目录**下（双击 exe 就是 exe 所在目录；`pnpm tauri dev` 下是
+`src-tauri/`），不在 `%APPDATA%` 等系统位置创建文件，整个文件夹可以直接拷走：
 
 ```
-settings.json      # 设置与高亮规则
-profiles.json      # 连接配置
-macros.json        # 快捷命令
-```
-
-会话录制默认写在**启动时的工作目录**下的 `record/`（双击 exe 就是 exe 所在目录；
-`pnpm tauri dev` 下是 `src-tauri/record/`）：
-
-```
+config/
+  settings.json      # 设置与高亮规则
+  profiles.json      # 连接配置
+  macros.json        # 快捷命令
 record/
   <端口名>/                 # 按端口聚合，如 COM6、demo_live
     <yyyyMMdd-HHmmss>.log   # 文本日志：每行 `2026-11-24 21:01:25.000 设备输出`
     <yyyyMMdd-HHmmss>.bin   # 原始字节（设置里选「原始字节」或「两者」才有）
 ```
+
+首次启动时如果启动目录里没有 `config/`，会把旧版
+`%APPDATA%\com.serialtool.desktop\` 里的配置复制过来（旧文件保留，不再写入）。
 
 写配置使用「临时文件 + rename」原子替换，避免崩溃写坏文件。
 
