@@ -81,14 +81,14 @@ export default function App() {
 
   if (!ready) {
     return (
-      <div className="grid h-full place-items-center bg-[#070a11] text-xs text-zinc-500">
+      <div className="grid h-full place-items-center bg-[#282c34] text-xs text-zinc-500">
         正在加载…
       </div>
     )
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[#070a11]">
+    <div className="flex h-full min-h-0 flex-col bg-[#282c34]">
       <div className="flex min-h-0 flex-1">
         <Sidebar
           onOpenSettings={() => setSettingsOpen(true)}

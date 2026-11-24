@@ -233,7 +233,7 @@ export function Sidebar({
   const macros = useStore((s) => s.macros)
 
   return (
-    <aside className="flex w-[290px] shrink-0 flex-col border-r border-white/10 bg-[#090d15]">
+    <aside className="flex w-[290px] shrink-0 flex-col border-r border-white/10 bg-[#21252b]">
       <div className="flex h-10 shrink-0 items-center justify-between border-b border-white/5 px-3">
         <div className="flex select-none items-center gap-2">
           <div className="grid h-5 w-5 place-items-center rounded bg-gradient-to-br from-emerald-400 to-sky-500 text-[9px] font-black text-[#04131a]">

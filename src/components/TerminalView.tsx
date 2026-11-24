@@ -210,27 +210,27 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
         disableStdin: props.readOnly,
         allowProposedApi: true,
         theme: {
-          background: '#080c14',
-          foreground: '#d4d4d8',
-          cursor: '#38bdf8',
-          cursorAccent: '#080c14',
-          selectionBackground: 'rgba(56, 189, 248, 0.3)',
-          black: '#18181b',
-          red: '#f87171',
-          green: '#4ade80',
-          yellow: '#fbbf24',
-          blue: '#60a5fa',
-          magenta: '#c084fc',
-          cyan: '#22d3ee',
-          white: '#e4e4e7',
-          brightBlack: '#52525b',
-          brightRed: '#fca5a5',
-          brightGreen: '#86efac',
-          brightYellow: '#fde68a',
-          brightBlue: '#93c5fd',
-          brightMagenta: '#d8b4fe',
-          brightCyan: '#67e8f9',
-          brightWhite: '#fafafa',
+          background: '#282c34',
+          foreground: '#dcdfe4',
+          cursor: '#61afef',
+          cursorAccent: '#282c34',
+          selectionBackground: 'rgba(97, 175, 239, 0.3)',
+          black: '#282c34',
+          red: '#e06c75',
+          green: '#98c379',
+          yellow: '#e5c07b',
+          blue: '#61afef',
+          magenta: '#c678dd',
+          cyan: '#56b6c2',
+          white: '#dcdfe4',
+          brightBlack: '#5c6370',
+          brightRed: '#e06c75',
+          brightGreen: '#98c379',
+          brightYellow: '#e5c07b',
+          brightBlue: '#61afef',
+          brightMagenta: '#c678dd',
+          brightCyan: '#56b6c2',
+          brightWhite: '#ffffff',
         },
       })
       const fit = new FitAddon()
@@ -781,7 +781,7 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
     )
 
     return (
-      <div className="flex h-full w-full overflow-hidden bg-[#080c14] px-1 pt-1">
+      <div className="flex h-full w-full overflow-hidden bg-[#282c34] px-1 pt-1">
         <div
           ref={gutterRef}
           aria-hidden

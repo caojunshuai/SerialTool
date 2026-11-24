@@ -208,7 +208,7 @@ export function Select({
               minWidth: rect.width,
               zIndex: 90,
             }}
-            className="max-h-[280px] overflow-y-auto rounded-md border border-white/10 bg-[#0f1420] p-1 shadow-2xl shadow-black/70"
+            className="max-h-[280px] overflow-y-auto rounded-md border border-white/10 bg-[#2c313a] p-1 shadow-2xl shadow-black/70"
           >
             {options.map((option) => {
               const selected = option.value === value
@@ -342,7 +342,7 @@ export function Modal({
       }}
     >
       <div
-        className="w-full overflow-hidden rounded-xl border border-white/10 bg-[#0f1420] shadow-2xl shadow-black/70"
+        className="w-full overflow-hidden rounded-xl border border-white/10 bg-[#2c313a] shadow-2xl shadow-black/70"
         style={{ maxWidth: width }}
       >
         <div className="flex items-start justify-between gap-4 border-b border-white/10 px-5 py-3.5">

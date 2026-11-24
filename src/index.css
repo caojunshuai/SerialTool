@@ -2,6 +2,32 @@
 
 @theme {
   --font-mono: ui-monospace, "Cascadia Mono", "JetBrains Mono", Consolas, "Microsoft YaHei", monospace;
+
+  /* One Half Dark 主色：把常用色阶重映射到该主题的灰阶与强调色 */
+  --color-zinc-100: #e6e9ef;
+  --color-zinc-200: #dcdfe4;
+  --color-zinc-300: #c8ccd4;
+  --color-zinc-400: #abb2bf;
+  --color-zinc-500: #8b94a5;
+  --color-zinc-600: #737d8e;
+
+  --color-emerald-200: #c9e3b4;
+  --color-emerald-300: #b3d89a;
+  --color-emerald-400: #98c379;
+  --color-emerald-500: #98c379;
+
+  --color-sky-200: #bcdcfa;
+  --color-sky-300: #8ec4f5;
+  --color-sky-400: #61afef;
+  --color-sky-500: #61afef;
+
+  --color-amber-300: #e5c07b;
+  --color-amber-500: #e5c07b;
+
+  --color-red-200: #f2b2b8;
+  --color-red-300: #e8919a;
+  --color-red-400: #e06c75;
+  --color-red-500: #e06c75;
 }
 
 :root {
@@ -17,19 +43,19 @@ body,
 body {
   margin: 0;
   overflow: hidden;
-  background: #070a11;
-  color: #e4e4e7;
+  background: #282c34;
+  color: #dcdfe4;
   font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
 ::selection {
-  background: rgba(56, 189, 248, 0.35);
+  background: rgba(97, 175, 239, 0.35);
 }
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: #3f3f46 transparent;
+  scrollbar-color: #4b5263 transparent;
 }
 
 ::-webkit-scrollbar {
@@ -38,14 +64,14 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #3f3f46;
+  background: #4b5263;
   border-radius: 6px;
   border: 2px solid transparent;
   background-clip: content-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #52525b;
+  background: #5c6370;
   border-radius: 6px;
   border: 2px solid transparent;
   background-clip: content-box;

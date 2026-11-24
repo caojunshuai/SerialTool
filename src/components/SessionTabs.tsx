@@ -16,7 +16,7 @@ export function SessionTabs({ onNewProfile }: { onNewProfile: () => void }) {
   const notify = useStore((s) => s.notify)
 
   return (
-    <div className="flex h-9 shrink-0 items-stretch border-b border-white/10 bg-[#080c14]">
+    <div className="flex h-9 shrink-0 items-stretch border-b border-white/10 bg-[#282c34]">
       <div className="flex min-w-0 flex-1 items-stretch overflow-x-auto">
         {sessions.map((session, index) => {
           const active = session.id === activeId
@@ -27,7 +27,7 @@ export function SessionTabs({ onNewProfile }: { onNewProfile: () => void }) {
               className={cx(
                 'group relative flex w-[176px] shrink-0 cursor-pointer items-center gap-1.5 border-r border-white/10 px-2.5 text-[11px] transition-colors',
                 active
-                  ? 'bg-[#0f1420] text-zinc-100'
+                  ? 'bg-[#2c313a] text-zinc-100'
                   : 'text-zinc-500 hover:bg-white/[0.04] hover:text-zinc-200',
               )}
               title={`${session.profileName} · ${session.portName} @ ${session.baudRate}`}
