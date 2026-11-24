@@ -37,6 +37,7 @@ export function DetachedSession({ sessionId }: { sessionId: number }) {
           sessionDir: info.sessionDir,
           interactive: info.interactive,
           connected: info.connected,
+          recording: info.recording,
         })
       } catch (err) {
         if (cancelled) return

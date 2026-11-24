@@ -45,6 +45,8 @@ pub fn run() {
             commands::disconnect,
             commands::reconnect,
             commands::close_session,
+            commands::start_recording,
+            commands::stop_recording,
             commands::get_session,
             commands::open_session_window,
             commands::send_input,

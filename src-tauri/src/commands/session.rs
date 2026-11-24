@@ -9,7 +9,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 use crate::model::{AppState, Profile, SessionRecord};
-use crate::serial::{self, LogLine, TxPayload};
+use crate::serial::{self, LogLine, SessionLogger, TxPayload};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,6 +31,7 @@ pub struct SessionInfo {
     pub session_dir: Option<String>,
     pub interactive: bool,
     pub connected: bool,
+    pub recording: bool,
 }
 
 #[tauri::command]
@@ -42,9 +43,7 @@ pub async fn connect(
     let mut inner = state.inner.lock().unwrap();
     let session_id = inner.next_session_id;
     inner.next_session_id += 1;
-    let settings = inner.settings.clone();
-    let sessions_dir = state.paths.sessions_dir.clone();
-    let conn = serial::open_connection(app, session_id, &profile, &settings, &sessions_dir)?;
+    let conn = serial::open_connection(app, session_id, &profile)?;
     let info = ConnectInfo {
         session_id,
         port_name: conn.port_name.clone(),
@@ -70,7 +69,7 @@ pub async fn disconnect(state: State<'_, AppState>, session_id: u64) -> Result<(
         if let Some(live) = record.live.take() {
             live.stop.store(true, Ordering::SeqCst);
             if let Ok(mut slot) = live.session.lock() {
-                if let Some(logger) = slot.as_mut() {
+                if let Some(mut logger) = slot.take() {
                     logger.write_line(&serial::now_ts(), "SYS", "--- 主动断开 ---");
                     logger.flush();
                 }
@@ -99,9 +98,7 @@ pub async fn reconnect(
         record.profile.clone()
     };
 
-    let settings = inner.settings.clone();
-    let sessions_dir = state.paths.sessions_dir.clone();
-    let conn = serial::open_connection(app, session_id, &profile, &settings, &sessions_dir)?;
+    let conn = serial::open_connection(app, session_id, &profile)?;
     let session_dir = conn.session_dir.clone();
 
     let record = inner
@@ -119,6 +116,7 @@ pub async fn reconnect(
         session_dir,
         interactive: profile.interactive,
         connected: true,
+        recording: false,
     })
 }
 
@@ -129,7 +127,7 @@ pub async fn close_session(state: State<'_, AppState>, session_id: u64) -> Resul
         if let Some(live) = record.live {
             live.stop.store(true, Ordering::SeqCst);
             if let Ok(mut slot) = live.session.lock() {
-                if let Some(logger) = slot.as_mut() {
+                if let Some(mut logger) = slot.take() {
                     logger.write_line(&serial::now_ts(), "SYS", "--- 关闭会话 ---");
                     logger.flush();
                 }
@@ -138,6 +136,91 @@ pub async fn close_session(state: State<'_, AppState>, session_id: u64) -> Resul
         }
     }
     Ok(())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordingInfo {
+    pub dir: String,
+    pub text_path: Option<String>,
+    pub raw_path: Option<String>,
+}
+
+/// 用户主动开始录制：按端口聚合目录，文件名用当前时间
+#[tauri::command]
+pub async fn start_recording(
+    state: State<'_, AppState>,
+    session_id: u64,
+) -> Result<RecordingInfo, String> {
+    let mut inner = state.inner.lock().unwrap();
+    let settings = inner.settings.clone();
+    let root = state.paths.sessions_dir.clone();
+    let record = inner
+        .sessions
+        .get_mut(&session_id)
+        .ok_or_else(|| "会话不存在".to_string())?;
+    let info = {
+        let profile = record.profile.clone();
+        let live = record.live.as_mut().ok_or_else(|| "会话未连接".to_string())?;
+        let mut slot = live
+            .session
+            .lock()
+            .map_err(|_| "日志句柄不可用".to_string())?;
+        if let Some(logger) = slot.as_ref() {
+            RecordingInfo {
+                dir: logger.dir.clone(),
+                text_path: logger.text_path.clone(),
+                raw_path: logger.raw_path.clone(),
+            }
+        } else {
+            let logger = SessionLogger::create(
+                &root,
+                &profile.name,
+                &profile.port_name,
+                profile.baud_rate,
+                &settings.log_mode,
+            )
+            .map_err(|err| format!("创建日志失败: {err}"))?;
+            let info = RecordingInfo {
+                dir: logger.dir.clone(),
+                text_path: logger.text_path.clone(),
+                raw_path: logger.raw_path.clone(),
+            };
+            *slot = Some(logger);
+            info
+        }
+    };
+    record.session_dir = Some(info.dir.clone());
+    Ok(info)
+}
+
+#[tauri::command]
+pub async fn stop_recording(
+    state: State<'_, AppState>,
+    session_id: u64,
+) -> Result<Option<RecordingInfo>, String> {
+    let mut inner = state.inner.lock().unwrap();
+    let record = inner
+        .sessions
+        .get_mut(&session_id)
+        .ok_or_else(|| "会话不存在".to_string())?;
+    let Some(live) = record.live.as_mut() else {
+        return Ok(None);
+    };
+    let mut slot = live
+        .session
+        .lock()
+        .map_err(|_| "日志句柄不可用".to_string())?;
+    let Some(mut logger) = slot.take() else {
+        return Ok(None);
+    };
+    logger.write_line(&serial::now_ts(), "SYS", "--- 停止录制 ---");
+    logger.flush();
+    Ok(Some(RecordingInfo {
+        dir: logger.dir.clone(),
+        text_path: logger.text_path.clone(),
+        raw_path: logger.raw_path.clone(),
+    }))
 }
 
 #[tauri::command]
@@ -232,6 +315,7 @@ pub async fn set_lines(
 #[serde(rename_all = "camelCase")]
 pub struct StatusInfo {
     pub connected: bool,
+    pub recording: bool,
     pub port_name: Option<String>,
     pub baud_rate: Option<u32>,
     pub profile_name: Option<String>,
@@ -239,6 +323,14 @@ pub struct StatusInfo {
     pub rx_bytes: u64,
     pub tx_bytes: u64,
     pub session_dir: Option<String>,
+}
+
+fn recording_of(record: &SessionRecord) -> bool {
+    record
+        .live
+        .as_ref()
+        .and_then(|live| live.session.lock().ok().map(|slot| slot.is_some()))
+        .unwrap_or(false)
 }
 
 #[tauri::command]
@@ -250,6 +342,7 @@ pub async fn get_status(
     Ok(match inner.sessions.get(&session_id) {
         Some(record) => StatusInfo {
             connected: record.live.is_some(),
+            recording: recording_of(record),
             port_name: Some(record.profile.port_name.clone()),
             baud_rate: Some(record.profile.baud_rate),
             profile_name: Some(record.profile.name.clone()),
@@ -268,6 +361,7 @@ pub async fn get_status(
         },
         None => StatusInfo {
             connected: false,
+            recording: false,
             port_name: None,
             baud_rate: None,
             profile_name: None,
@@ -297,6 +391,7 @@ pub async fn get_session(
         session_dir: record.session_dir.clone(),
         interactive: record.profile.interactive,
         connected: record.live.is_some(),
+        recording: recording_of(record),
     })
 }
 

@@ -11,6 +11,7 @@ import type {
   MacroFormat,
   PortInfo,
   Profile,
+  RecordingInfo,
   SessionInfo,
   SessionMeta,
   Settings,
@@ -26,7 +27,7 @@ export interface ToastMsg {
 export const fallbackSettings: Settings = {
   maxLines: 20_000,
   autoCopy: true,
-  saveSession: true,
+  logMode: 'text',
   localEcho: false,
   fontSize: 13,
   timestamps: true,
@@ -60,6 +61,8 @@ interface AppStore {
   setSessionConnection: (sessionId: number, connected: boolean) => void
   disconnectSession: (sessionId: number) => Promise<boolean>
   reconnectSession: (sessionId: number) => Promise<boolean>
+  startRecording: (sessionId: number) => Promise<RecordingInfo | null>
+  stopRecording: (sessionId: number) => Promise<RecordingInfo | null>
 
   saveProfile: (profile: Profile) => Promise<void>
   deleteProfile: (id: string) => Promise<void>
@@ -111,6 +114,9 @@ export const useStore = create<AppStore>((set, get) => ({
         50_000,
         Math.max(1_000, settings.maxLines || fallbackSettings.maxLines),
       )
+      if (settings.logMode !== 'raw' && settings.logMode !== 'both') {
+        settings.logMode = 'text'
+      }
       settings.highlightRules = migrateRules(settings.highlightRules)
       set({
         settings,
@@ -170,6 +176,7 @@ export const useStore = create<AppStore>((set, get) => ({
         sessionDir: info.sessionDir ?? null,
         interactive: info.interactive !== false,
         connected: true,
+        recording: false,
       }
       set({
         sessions: [...get().sessions, meta],
@@ -225,7 +232,9 @@ export const useStore = create<AppStore>((set, get) => ({
     if (!get().sessions.some((s) => s.id === sessionId)) return
     set({
       sessions: get().sessions.map((session) =>
-        session.id === sessionId ? { ...session, connected } : session,
+        session.id === sessionId
+          ? { ...session, connected, recording: connected ? session.recording : false }
+          : session,
       ),
     })
   },
@@ -252,6 +261,7 @@ export const useStore = create<AppStore>((set, get) => ({
                 connected: true,
                 interactive: info.interactive,
                 sessionDir: info.sessionDir ?? session.sessionDir,
+                recording: info.recording,
               }
             : session,
         ),
@@ -260,6 +270,42 @@ export const useStore = create<AppStore>((set, get) => ({
     } catch (err) {
       get().notify('error', errorText(err))
       return false
+    }
+  },
+
+  async startRecording(sessionId) {
+    try {
+      const info = await invoke<RecordingInfo>('start_recording', { sessionId })
+      set({
+        sessions: get().sessions.map((session) =>
+          session.id === sessionId
+            ? { ...session, recording: true, sessionDir: info.dir }
+            : session,
+        ),
+      })
+      get().notify('success', '开始录制会话日志')
+      return info
+    } catch (err) {
+      get().notify('error', errorText(err))
+      return null
+    }
+  },
+
+  async stopRecording(sessionId) {
+    try {
+      const info = await invoke<RecordingInfo | null>('stop_recording', {
+        sessionId,
+      })
+      set({
+        sessions: get().sessions.map((session) =>
+          session.id === sessionId ? { ...session, recording: false } : session,
+        ),
+      })
+      if (info) get().notify('info', '已停止录制')
+      return info
+    } catch (err) {
+      get().notify('error', errorText(err))
+      return null
     }
   },
 

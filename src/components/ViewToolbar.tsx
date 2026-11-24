@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import {
   ChevronDown,
   ChevronUp,
+  CircleDot,
   Clock,
   Eraser,
   Highlighter,
@@ -9,6 +10,7 @@ import {
   Lock,
   Plug,
   Search,
+  Square,
   Unplug,
   X,
 } from 'lucide-react'
@@ -26,6 +28,7 @@ interface ViewToolbarProps {
   timestamps: boolean
   enhance: boolean
   connected: boolean
+  recording: boolean
   readOnly: boolean
   localEcho: boolean
   onOpenSearch: () => void
@@ -34,6 +37,7 @@ interface ViewToolbarProps {
   onToggleCase: () => void
   onPrev: () => void
   onNext: () => void
+  onToggleRecording: () => void
   onToggleTimestamps: () => void
   onToggleEnhance: () => void
   onToggleConnection: () => void
@@ -86,6 +90,26 @@ export function ViewToolbar(props: ViewToolbarProps) {
           只读
         </span>
       )}
+
+      <button
+        type="button"
+        onClick={props.onToggleRecording}
+        disabled={!props.connected}
+        title={
+          props.recording
+            ? '停止录制，日志文件按端口分目录、以开始时间命名'
+            : '开始录制：写入当前会话日志（内容在设置里选文本/原始字节）'
+        }
+        className={cx(
+          'flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[11px] transition-colors disabled:cursor-not-allowed disabled:opacity-40',
+          props.recording
+            ? 'border-red-500/30 bg-red-500/10 text-red-300 hover:bg-red-500/20'
+            : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08]',
+        )}
+      >
+        {props.recording ? <Square size={11} /> : <CircleDot size={13} />}
+        {props.recording ? '停止录制' : '录制'}
+      </button>
 
       <span className="text-[11px] text-zinc-600">|</span>
 

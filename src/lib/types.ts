@@ -47,10 +47,13 @@ export interface HighlightRule {
   custom?: boolean
 }
 
+export type LogMode = 'text' | 'raw' | 'both'
+
 export interface Settings {
   maxLines: number
   autoCopy: boolean
-  saveSession: boolean
+  /** 点「录制」时写盘的内容：文本 / 原始字节 / 两者 */
+  logMode: LogMode
   localEcho: boolean
   fontSize: number
   /** 独立时间戳列：每行左侧显示接收时间；全屏 TUI 运行时自动隐藏 */
@@ -93,6 +96,7 @@ export interface ConnectInfo {
 
 export interface StatusInfo {
   connected: boolean
+  recording: boolean
   portName?: string | null
   baudRate?: number | null
   profileName?: string | null
@@ -118,6 +122,7 @@ export interface SessionMeta {
   sessionDir: string | null
   interactive: boolean
   connected: boolean
+  recording: boolean
 }
 
 /** 独立窗口按 sessionId 拉取会话信息 */
@@ -129,4 +134,12 @@ export interface SessionInfo {
   sessionDir: string | null
   interactive: boolean
   connected: boolean
+  recording: boolean
+}
+
+/** 开始录制后返回的目录与文件路径 */
+export interface RecordingInfo {
+  dir: string
+  textPath?: string | null
+  rawPath?: string | null
 }

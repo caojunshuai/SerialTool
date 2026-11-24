@@ -4,8 +4,8 @@ import { Plus, RotateCcw, Trash2 } from 'lucide-react'
 import { newId } from '../lib/constants'
 import { defaultRules } from '../lib/defaultRules'
 import { useStore } from '../lib/store'
-import type { HighlightRule } from '../lib/types'
-import { Button, Field, IconButton, Input, Modal, Toggle, cx } from './ui'
+import type { HighlightRule, LogMode } from '../lib/types'
+import { Button, Field, IconButton, Input, Modal, Select, Toggle, cx } from './ui'
 
 function Section({
   title,
@@ -96,14 +96,22 @@ export function SettingsModal({
             label="终端本地回显"
             description="设备不回显按键时打开；运行 vi 等全屏程序请关闭"
           />
-          <Toggle
-            checked={settings.saveSession}
-            onChange={(value) => updateSettings({ saveSession: value })}
-            label="连接时自动保存会话"
-            description="原始字节 + 带时间戳的文本日志"
-          />
         </div>
         <div className="mt-3 grid grid-cols-2 gap-3">
+          <Field label="会话录制内容" hint="点会话工具栏「录制」时写盘">
+            <Select
+              value={settings.logMode}
+              options={[
+                { value: 'text', label: '文本日志（.log）' },
+                { value: 'raw', label: '原始字节（.bin）' },
+                { value: 'both', label: '文本 + 原始字节' },
+              ]}
+              onChange={(value) =>
+                updateSettings({ logMode: value as LogMode })
+              }
+              className="w-full"
+            />
+          </Field>
           <Field label="终端回滚行数" hint="最多 50000">
             <Input
               type="number"

@@ -48,7 +48,7 @@ function seed(): Db {
     settings: {
       maxLines: 20_000,
       autoCopy: true,
-      saveSession: true,
+      logMode: 'text',
       localEcho: false,
       fontSize: 13,
       timestamps: true,
@@ -153,6 +153,9 @@ interface MockSession {
   demo: boolean
   connected: boolean
   interactive: boolean
+  recording: boolean
+  recordDir: string | null
+  recordStem: string | null
   timer?: ReturnType<typeof setInterval>
 }
 
@@ -382,6 +385,9 @@ export async function mockInvoke<T>(
         demo: profile.portName === 'demo://live',
         connected: true,
         interactive: profile.interactive !== false,
+        recording: false,
+        recordDir: null,
+        recordStem: null,
       }
       sessions.set(session.id, session)
       if (session.demo) {
@@ -409,6 +415,7 @@ export async function mockInvoke<T>(
       if (session) {
         stopDemo(session)
         session.connected = false
+        session.recording = false
       }
       return undefined as T
     }
@@ -432,10 +439,43 @@ export async function mockInvoke<T>(
         profileName: session.profileName,
         portName: session.port,
         baudRate: session.baud,
-        sessionDir: null,
+        sessionDir: session.recordDir,
         interactive: session.interactive,
         connected: true,
+        recording: false,
       } as unknown as T
+    }
+
+    case 'start_recording': {
+      const session = sessionFromArgs(args)
+      if (!session) throw new Error('会话不存在')
+      if (!session.connected) throw new Error('会话未连接')
+      if (!session.recording) {
+        const d = new Date()
+        const p = (n: number) => String(n).padStart(2, '0')
+        const stem = `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(
+          d.getHours(),
+        )}${p(d.getMinutes())}${p(d.getSeconds())}`
+        session.recording = true
+        session.recordDir = session.port.replace(/[^\w.-]/g, '_')
+        session.recordStem = stem
+      }
+      const mode = db.settings.logMode ?? 'text'
+      return {
+        dir: session.recordDir,
+        textPath:
+          mode === 'raw' ? null : `${session.recordDir}/${session.recordStem}.log`,
+        rawPath:
+          mode === 'text' ? null : `${session.recordDir}/${session.recordStem}.bin`,
+      } as unknown as T
+    }
+
+    case 'stop_recording': {
+      const session = sessionFromArgs(args)
+      if (!session || !session.recording) return null as unknown as T
+      const dir = session.recordDir
+      session.recording = false
+      return { dir, textPath: null, rawPath: null } as unknown as T
     }
 
     case 'send_input':
@@ -450,6 +490,7 @@ export async function mockInvoke<T>(
       if (!session) {
         return {
           connected: false,
+          recording: false,
           portName: null,
           baudRate: null,
           profileName: null,
@@ -461,13 +502,14 @@ export async function mockInvoke<T>(
       }
       return {
         connected: session.connected,
+        recording: session.recording,
         portName: session.port,
         baudRate: session.baud,
         profileName: session.profileName,
         sessionId: session.id,
         rxBytes: session.rx,
         txBytes: session.tx,
-        sessionDir: null,
+        sessionDir: session.recordDir,
       } satisfies StatusInfo as unknown as T
     }
 
@@ -512,9 +554,10 @@ export async function mockInvoke<T>(
           profileName: session.profileName,
           portName: session.port,
           baudRate: session.baud,
-          sessionDir: null,
+          sessionDir: session.recordDir,
           interactive: session.interactive,
           connected: session.connected,
+          recording: session.recording,
         } as unknown as T
       }
       // 浏览器里每个标签页是独立 JS 上下文，拿不到主页面内存中的会话；
@@ -527,6 +570,7 @@ export async function mockInvoke<T>(
         sessionDir: null,
         interactive: true,
         connected: false,
+        recording: false,
       } as unknown as T
     }
 

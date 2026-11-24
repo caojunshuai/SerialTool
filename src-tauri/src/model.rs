@@ -75,7 +75,8 @@ fn default_true() -> bool {
 pub struct Settings {
     pub max_lines: usize,
     pub auto_copy: bool,
-    pub save_session: bool,
+    /// 会话录制内容：text（默认）/ raw / both
+    pub log_mode: String,
     pub local_echo: bool,
     pub font_size: u32,
     /// 独立时间戳列
@@ -92,7 +93,7 @@ impl Default for Settings {
         Self {
             max_lines: 20_000,
             auto_copy: true,
-            save_session: true,
+            log_mode: "text".into(),
             local_echo: false,
             font_size: 13,
             timestamps: true,

@@ -11,7 +11,7 @@ use serialport::{DataBits, FlowControl, Parity, SerialPort, StopBits};
 use tauri::{AppHandle, Emitter};
 
 use crate::demo::{DemoReader, DemoWriter, DEMO_PORT};
-use crate::model::{Connection, Counters, Profile, Settings};
+use crate::model::{Connection, Counters, Profile};
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -101,56 +101,102 @@ impl WriterHandle {
 }
 
 pub struct SessionLogger {
-    raw: BufWriter<File>,
-    text: BufWriter<File>,
+    raw: Option<BufWriter<File>>,
+    text: Option<BufWriter<File>>,
     pub dir: String,
+    pub text_path: Option<String>,
+    pub raw_path: Option<String>,
+}
+
+/// 端口名做目录名：COM6 -> COM6，demo://live -> demo_live
+fn safe_component(value: &str) -> String {
+    let cleaned: String = value
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' || c == '.' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if cleaned.trim_matches('_').is_empty() {
+        "port".into()
+    } else {
+        cleaned
+    }
 }
 
 impl SessionLogger {
-    pub fn create(root: &Path, profile: &str, port: &str, baud: u32) -> std::io::Result<Self> {
-        let stamp = Local::now().format("%Y%m%d-%H%M%S").to_string();
-        let safe: String = profile
-            .chars()
-            .map(|c| {
-                if c.is_alphanumeric() || c == '-' || c == '_' {
-                    c
-                } else {
-                    '_'
+    /// 按端口聚合目录（sessions/COM6/），文件名用本次开始时间。
+    /// mode: text / raw / both
+    pub fn create(
+        root: &Path,
+        profile: &str,
+        port: &str,
+        baud: u32,
+        mode: &str,
+    ) -> std::io::Result<Self> {
+        let dir_path = root.join(safe_component(port));
+        std::fs::create_dir_all(&dir_path)?;
+        let base = Local::now().format("%Y%m%d-%H%M%S").to_string();
+        let want_text = mode != "raw";
+        let want_raw = mode != "text";
+        let mut stem = base.clone();
+        let mut suffix = 0u32;
+        loop {
+            let text_path = dir_path.join(format!("{stem}.log"));
+            let raw_path = dir_path.join(format!("{stem}.bin"));
+            let clash =
+                (want_text && text_path.exists()) || (want_raw && raw_path.exists());
+            if !clash {
+                let mut logger = Self {
+                    raw: None,
+                    text: None,
+                    dir: dir_path.to_string_lossy().to_string(),
+                    text_path: None,
+                    raw_path: None,
+                };
+                if want_raw {
+                    logger.raw = Some(BufWriter::new(File::create(&raw_path)?));
+                    logger.raw_path = Some(raw_path.to_string_lossy().to_string());
                 }
-            })
-            .collect();
-        let stem = if safe.trim_matches('_').is_empty() {
-            "session"
-        } else {
-            safe.as_str()
-        };
-        let dir = root.join(format!("{stem}_{stamp}"));
-        std::fs::create_dir_all(&dir)?;
-        let raw = BufWriter::new(File::create(dir.join("raw-rx.bin"))?);
-        let mut text = BufWriter::new(File::create(dir.join("session.log"))?);
-        writeln!(text, "=== SerialTool session ===")?;
-        writeln!(text, "profile: {profile}")?;
-        writeln!(text, "port   : {port} @ {baud}")?;
-        writeln!(text, "started: {}", Local::now().format("%Y-%m-%d %H:%M:%S"))?;
-        writeln!(text, "==========================")?;
-        Ok(Self {
-            raw,
-            text,
-            dir: dir.to_string_lossy().to_string(),
-        })
+                if want_text {
+                    let mut text = BufWriter::new(File::create(&text_path)?);
+                    writeln!(text, "=== SerialTool session ===")?;
+                    writeln!(text, "profile: {profile}")?;
+                    writeln!(text, "port   : {port} @ {baud}")?;
+                    writeln!(text, "started: {}", Local::now().format("%Y-%m-%d %H:%M:%S"))?;
+                    writeln!(text, "==========================")?;
+                    logger.text = Some(text);
+                    logger.text_path = Some(text_path.to_string_lossy().to_string());
+                }
+                return Ok(logger);
+            }
+            suffix += 1;
+            stem = format!("{base}-{suffix}");
+        }
     }
 
     pub fn write_raw(&mut self, bytes: &[u8]) {
-        let _ = self.raw.write_all(bytes);
+        if let Some(raw) = self.raw.as_mut() {
+            let _ = raw.write_all(bytes);
+        }
     }
 
     pub fn write_line(&mut self, ts: &str, dir: &str, text: &str) {
-        let _ = writeln!(self.text, "[{ts}] {dir} {text}");
+        if let Some(writer) = self.text.as_mut() {
+            let _ = writeln!(writer, "[{ts}] {dir} {text}");
+        }
     }
 
     pub fn flush(&mut self) {
-        let _ = self.raw.flush();
-        let _ = self.text.flush();
+        if let Some(raw) = self.raw.as_mut() {
+            let _ = raw.flush();
+        }
+        if let Some(text) = self.text.as_mut() {
+            let _ = text.flush();
+        }
     }
 }
 
@@ -327,31 +373,11 @@ pub fn open_connection(
     app: AppHandle,
     session_id: u64,
     profile: &Profile,
-    settings: &Settings,
-    sessions_dir: &Path,
 ) -> Result<Connection, String> {
     let counters = Arc::new(Counters::new());
     let stop = Arc::new(AtomicBool::new(false));
-
-    let (session, session_dir) = if settings.save_session {
-        match SessionLogger::create(
-            sessions_dir,
-            &profile.name,
-            &profile.port_name,
-            profile.baud_rate,
-        ) {
-            Ok(logger) => {
-                let dir = Some(logger.dir.clone());
-                (Arc::new(Mutex::new(Some(logger))), dir)
-            }
-            Err(err) => {
-                eprintln!("创建会话日志失败: {err}");
-                (Arc::new(Mutex::new(None)), None)
-            }
-        }
-    } else {
-        (Arc::new(Mutex::new(None)), None)
-    };
+    // 录制由用户点「录制」后通过 start_recording 挂上
+    let session: Arc<Mutex<Option<SessionLogger>>> = Arc::new(Mutex::new(None));
 
     if profile.port_name == DEMO_PORT {
         let (reader, writer) = crate::demo::create();
@@ -370,7 +396,7 @@ pub fn open_connection(
             stop,
             counters,
             session,
-            session_dir,
+            session_dir: None,
         });
     }
 
@@ -406,7 +432,7 @@ pub fn open_connection(
         stop,
         counters,
         session,
-        session_dir,
+        session_dir: None,
     })
 }
 
@@ -515,8 +541,9 @@ fn spawn_reader(
                     }
                 }
             }
+            // 读线程结束（拔线/断开）：收尾并关闭日志文件，避免"看起来还在录制"
             if let Ok(mut slot) = session.lock() {
-                if let Some(logger) = slot.as_mut() {
+                if let Some(mut logger) = slot.take() {
                     logger.write_line(&now_ts(), "SYS", "--- 连接关闭 ---");
                     logger.flush();
                 }

@@ -33,15 +33,21 @@ export function SessionPane({
   const setSessionStatus = useStore((s) => s.setSessionStatus)
   const disconnectSession = useStore((s) => s.disconnectSession)
   const reconnectSession = useStore((s) => s.reconnectSession)
+  const startRecording = useStore((s) => s.startRecording)
+  const stopRecording = useStore((s) => s.stopRecording)
   const notify = useStore((s) => s.notify)
 
   const termRef = useRef<TerminalHandle>(null)
 
   // 连接状态以本组件为准（独立窗口里 store 没有该会话）
   const [connected, setConnected] = useState(session.connected)
+  const [recording, setRecording] = useState(session.recording)
   useEffect(() => {
     setConnected(session.connected)
   }, [session.connected])
+  useEffect(() => {
+    setRecording(session.recording)
+  }, [session.recording])
 
   const [searchOpen, setSearchOpen] = useState(false)
   /** 每次 Ctrl+F 自增：搜索框已打开但失焦时也能重新聚焦 */
@@ -128,7 +134,10 @@ export function SessionPane({
     const poll = async () => {
       try {
         const status = await invoke<StatusInfo>('get_status', { sessionId })
-        if (!cancelled) setSessionStatus(sessionId, status)
+        if (!cancelled) {
+          setSessionStatus(sessionId, status)
+          setRecording(status.recording)
+        }
       } catch {
         /* 会话已关闭时忽略 */
       }
@@ -214,6 +223,21 @@ export function SessionPane({
     }
   }
 
+  const toggleRecording = async () => {
+    if (!connected) return
+    if (recording) {
+      const info = await stopRecording(sessionId)
+      if (!info) return
+      setRecording(false)
+      termRef.current?.writeLocal(`· 已停止录制 → ${info.dir}`)
+    } else {
+      const info = await startRecording(sessionId)
+      if (!info) return
+      setRecording(true)
+      termRef.current?.writeLocal(`· 开始录制 → ${info.dir}`)
+    }
+  }
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <ViewToolbar
@@ -225,6 +249,7 @@ export function SessionPane({
         timestamps={settings.timestamps}
         enhance={settings.enhance}
         connected={connected}
+        recording={recording}
         readOnly={!interactive}
         localEcho={settings.localEcho}
         onOpenSearch={() => setSearchOpen(true)}
@@ -233,6 +258,7 @@ export function SessionPane({
         onToggleCase={() => setCaseSensitive((value) => !value)}
         onPrev={() => searchStep(true)}
         onNext={() => searchStep(false)}
+        onToggleRecording={() => void toggleRecording()}
         onToggleTimestamps={() =>
           updateSettings({ timestamps: !settings.timestamps })
         }
