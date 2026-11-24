@@ -20,6 +20,9 @@ pub struct Profile {
     pub flow_control: String,
     pub dtr: bool,
     pub rts: bool,
+    /// 交互式终端：开启时键盘输入会发给设备；纯日志设备可关闭
+    #[serde(default = "default_true")]
+    pub interactive: bool,
     #[serde(default)]
     pub created_at: i64,
     #[serde(default)]
@@ -112,8 +115,6 @@ impl Counters {
 }
 
 pub struct Connection {
-    pub session_id: u64,
-    pub profile_name: String,
     pub port_name: String,
     pub baud_rate: u32,
     pub writer: WriterHandle,
@@ -127,9 +128,15 @@ pub struct Inner {
     pub settings: Settings,
     pub profiles: Vec<Profile>,
     pub macros: Vec<Macro>,
-    /// 会话表：每个串口连接独立，可同时存在多个
-    pub sessions: HashMap<u64, Connection>,
+    /// 会话表：每个会话保留配置与日志目录，live 为空表示"已断开但标签还开着"
+    pub sessions: HashMap<u64, SessionRecord>,
     pub next_session_id: u64,
+}
+
+pub struct SessionRecord {
+    pub profile: Profile,
+    pub live: Option<Connection>,
+    pub session_dir: Option<String>,
 }
 
 pub struct AppState {
@@ -140,11 +147,13 @@ pub struct AppState {
 impl AppState {
     pub fn shutdown(&self) {
         if let Ok(mut inner) = self.inner.lock() {
-            for (_, conn) in inner.sessions.drain() {
-                conn.stop.store(true, std::sync::atomic::Ordering::SeqCst);
-                if let Ok(mut slot) = conn.session.lock() {
-                    if let Some(logger) = slot.as_mut() {
-                        logger.flush();
+            for (_, record) in inner.sessions.drain() {
+                if let Some(live) = record.live {
+                    live.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+                    if let Ok(mut slot) = live.session.lock() {
+                        if let Some(logger) = slot.as_mut() {
+                            logger.flush();
+                        }
                     }
                 }
             }

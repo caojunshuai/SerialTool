@@ -7,6 +7,7 @@ import { copyText } from '../lib/clipboard'
 import {
   compileRules,
   LogEnhancer,
+  stripAnsi,
   type CompiledRule,
 } from '../lib/enhance'
 import type { HighlightRule } from '../lib/types'
@@ -50,6 +51,12 @@ interface TerminalViewProps {
 
 const ALT_ON = /\x1b\[\?(?:1049|1047|47)h/
 const ALT_OFF = /\x1b\[\?(?:1049|1047|47)l/
+/** 光标定位 / 清屏：说明对端是屏幕程序（例如不走 alt screen 的 top） */
+const SCREEN_SEQ = /\x1b\[[0-9;]*[HfJ]/
+/** 屏幕程序退出后回到 shell 提示符，恢复时间戳/高亮 */
+const PROMPT_TAIL =
+  /(?:^|[\r\n])[^\r\n]{0,80}(?:[#$>]\s?|login:\s*|Password:\s*)$/
+const SCREEN_IDLE_MS = 8000
 const MAX_SCROLLBACK = 50_000
 
 const SEARCH_DECORATIONS = {
@@ -69,6 +76,8 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
     const searchRef = useRef<SearchAddon | null>(null)
     const enhancerRef = useRef<LogEnhancer>(new LogEnhancer())
     const altRef = useRef(false)
+    const screenRef = useRef(false)
+    const lastScreenAtRef = useRef(0)
     const suppressCopyRef = useRef(0)
 
     const enhanceRef = useRef(props.enhance)
@@ -96,6 +105,8 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
     useEffect(() => {
       enhanceRef.current = props.enhance
       enhancerRef.current.reset()
+      screenRef.current = false
+      lastScreenAtRef.current = Date.now()
     }, [props.enhance])
     useEffect(() => {
       const term = termRef.current
@@ -226,7 +237,7 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
         const emit = (text: string) => {
           const term = termRef.current
           if (!term || !text) return
-          if (enhanceRef.current && !altRef.current) {
+          if (enhanceRef.current && !altRef.current && !screenRef.current) {
             term.write(
               enhancerRef.current.push(text, rulesRef.current, true),
             )
@@ -236,34 +247,83 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
         }
 
         const writeStream = (text: string) => {
-          if (!text) return
+          const term = termRef.current
+          if (!term || !text) return
           let rest = text
           let guard = 0
           while (rest && guard++ < 200) {
-            const marker = altRef.current ? ALT_OFF : ALT_ON
-            const match = marker.exec(rest)
-            if (!match) {
+            // 已在 alt screen：原样透传，直到看到退出序列
+            if (altRef.current) {
+              const off = ALT_OFF.exec(rest)
+              if (!off) {
+                term.write(rest)
+                return
+              }
+              term.write(rest.slice(0, off.index + off[0].length))
+              altRef.current = false
+              enhancerRef.current.reset()
+              rest = rest.slice(off.index + off[0].length)
+              continue
+            }
+            // 屏幕程序（如 top）模式：原样透传，避免时间戳挤歪列宽
+            if (screenRef.current) {
+              term.write(rest)
+              return
+            }
+
+            const altOn = ALT_ON.exec(rest)
+            const screenOn = SCREEN_SEQ.exec(rest)
+            let index = -1
+            let sequence = ''
+            let kind: 'alt' | 'screen' | null = null
+            if (altOn && (!screenOn || altOn.index <= screenOn.index)) {
+              index = altOn.index
+              sequence = altOn[0]
+              kind = 'alt'
+            } else if (screenOn) {
+              index = screenOn.index
+              sequence = screenOn[0]
+              kind = 'screen'
+            }
+            if (!kind) {
               emit(rest)
               return
             }
-            const index = match.index
-            const sequence = match[0]
             emit(rest.slice(0, index))
-            termRef.current?.write(sequence)
-            altRef.current = !altRef.current
+            term.write(sequence)
             enhancerRef.current.reset()
+            if (kind === 'alt') {
+              altRef.current = true
+            } else {
+              screenRef.current = true
+              lastScreenAtRef.current = Date.now()
+            }
             rest = rest.slice(index + sequence.length)
           }
         }
 
         return {
           write(text: string) {
+            const term = termRef.current
+            if (!term || !text) return
             // xterm 自己解析 alt screen，这里以它的缓冲区状态为准做校正，
             // 防止切换序列被拆包时误判
-            const term = termRef.current
-            if (term) {
-              altRef.current = term.buffer.active.type === 'alternate'
+            altRef.current = term.buffer.active.type === 'alternate'
+
+            if (screenRef.current) {
+              if (SCREEN_SEQ.test(text)) lastScreenAtRef.current = Date.now()
+              const plain = stripAnsi(text)
+              const backToPrompt = plain ? PROMPT_TAIL.test(plain) : false
+              const idle = Date.now() - lastScreenAtRef.current > SCREEN_IDLE_MS
+              if (backToPrompt || idle) {
+                screenRef.current = false
+                // 回到提示符时后续输入还在同一行，不要补时间戳
+                enhancerRef.current.reset(!backToPrompt)
+              }
+              term.write(text)
+              return
             }
+
             writeStream(text)
           },
           writeLocal(text: string) {
@@ -275,11 +335,13 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
           clear() {
             enhancerRef.current.reset()
             altRef.current = false
+            screenRef.current = false
             termRef.current?.reset()
           },
           resetStream() {
             enhancerRef.current.reset()
             altRef.current = false
+            screenRef.current = false
           },
           focus() {
             termRef.current?.focus()

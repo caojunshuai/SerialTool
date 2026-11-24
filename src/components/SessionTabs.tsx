@@ -35,7 +35,11 @@ export function SessionTabs({ onNewProfile }: { onNewProfile: () => void }) {
               <span
                 className={cx(
                   'h-1.5 w-1.5 shrink-0 rounded-[2px]',
-                  active ? 'bg-sky-400' : 'bg-emerald-500/70',
+                  session.connected
+                    ? active
+                      ? 'bg-sky-400'
+                      : 'bg-emerald-500/70'
+                    : 'bg-zinc-600',
                 )}
               />
               <span className="min-w-0 flex-1 truncate font-mono">

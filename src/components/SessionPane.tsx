@@ -7,7 +7,6 @@ import {
   type TerminalHandle,
 } from './TerminalView'
 import { ViewToolbar } from './ViewToolbar'
-import { stripAnsi } from '../lib/enhance'
 import { invoke, listen } from '../lib/ipc'
 import { useStore } from '../lib/store'
 import type {
@@ -18,12 +17,8 @@ import type {
   TxPayload,
 } from '../lib/types'
 
-/** 行尾像 shell 提示符，或出现登录提示，就认为对端是终端 */
-const PROMPT_RE =
-  /(?:^|[\r\n])[^\r\n]{0,80}(?:[#$>]\s?|login:\s*|Password:\s*)$/
-
 /**
- * 一个串口会话的完整视图：事件订阅、终端、工具栏、发送栏、交互识别。
+ * 一个串口会话的完整视图：事件订阅、终端、工具栏、发送栏。
  * 每个会话独立挂载（隐藏不销毁），切换连接不会丢终端缓冲。
  */
 export function SessionPane({
@@ -36,12 +31,17 @@ export function SessionPane({
   const settings = useStore((s) => s.settings)
   const updateSettings = useStore((s) => s.updateSettings)
   const setSessionStatus = useStore((s) => s.setSessionStatus)
+  const disconnectSession = useStore((s) => s.disconnectSession)
+  const reconnectSession = useStore((s) => s.reconnectSession)
   const notify = useStore((s) => s.notify)
 
   const termRef = useRef<TerminalHandle>(null)
-  const interactiveRef = useRef(false)
-  const [interactive, setInteractive] = useState(false)
-  const promptTailRef = useRef('')
+
+  // 连接状态以本组件为准（独立窗口里 store 没有该会话）
+  const [connected, setConnected] = useState(session.connected)
+  useEffect(() => {
+    setConnected(session.connected)
+  }, [session.connected])
 
   const [searchOpen, setSearchOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -52,6 +52,7 @@ export function SessionPane({
   })
 
   const sessionId = session.id
+  const interactive = session.interactive
 
   // 本会话的事件订阅：只处理自己的 sessionId
   useEffect(() => {
@@ -70,54 +71,40 @@ export function SessionPane({
     void add<ChunkPayload>('serial://chunk', (payload) => {
       if (payload.sessionId !== sessionId || !payload.text) return
       termRef.current?.write(payload.text)
-
-      // 被动识别对端是否为终端：出现提示符 / 登录提示即放开输入
-      if (!interactiveRef.current) {
-        const plain = stripAnsi(payload.text)
-        if (plain) {
-          const tail = (promptTailRef.current + plain).slice(-500)
-          promptTailRef.current = tail
-          if (PROMPT_RE.test(tail)) {
-            interactiveRef.current = true
-            setInteractive(true)
-          }
-        }
-      }
     })
 
     void add<TxPayload>('serial://tx', (payload) => {
       if (payload.sessionId !== sessionId) return
       // 交互式终端由设备回显；只读设备把发送内容打到本地，方便确认
-      if (!interactiveRef.current) {
+      if (!interactive) {
         termRef.current?.writeLocal(`→ ${payload.line.text}`)
       }
     })
 
     void add<StatusEvent>('serial://status', (payload) => {
       if (payload.sessionId !== sessionId) return
+      // 断开后保留标签和历史，用户可点工具栏「连接」重新打开
       if (payload.state === 'error') {
         notify('error', payload.message ?? '串口连接中断')
-        void useStore.getState().closeSession(sessionId)
-      } else if (payload.state === 'closed') {
-        void useStore.getState().closeSession(sessionId)
       }
+      setConnected(false)
+      useStore.getState().setSessionConnection(sessionId, false)
     })
 
     return () => {
       alive = false
       disposers.forEach((off) => off())
     }
-  }, [sessionId, notify])
+  }, [sessionId, interactive, notify])
 
-  // 挂载/卸载时在终端里打连接标记
+  // 挂载时在终端里打连接标记
   useEffect(() => {
     termRef.current?.writeLocal(
-      `· 已连接 ${session.portName} @ ${session.baudRate} 波特`,
+      session.connected
+        ? `· 已连接 ${session.portName} @ ${session.baudRate} 波特`
+        : '· 会话已断开（点工具栏「连接」重新打开）',
     )
     requestAnimationFrame(() => termRef.current?.fit())
-    return () => {
-      termRef.current?.writeLocal('· 连接已断开')
-    }
     // 会话由 key 保证一会话一实例
   }, [])
 
@@ -132,9 +119,9 @@ export function SessionPane({
     return () => cancelAnimationFrame(raf)
   }, [active])
 
-  // 状态栏计数只轮询当前激活会话
+  // 状态栏计数只轮询当前激活且已连接的会话
   useEffect(() => {
-    if (!active) return
+    if (!active || !connected) return
     let cancelled = false
     const poll = async () => {
       try {
@@ -150,7 +137,7 @@ export function SessionPane({
       cancelled = true
       clearInterval(timer)
     }
-  }, [active, sessionId, setSessionStatus])
+  }, [active, connected, sessionId, setSessionStatus])
 
   // 搜索防抖：输入时高亮全部并跳到第一个
   useEffect(() => {
@@ -208,11 +195,20 @@ export function SessionPane({
     termRef.current?.find(query, caseSensitive, backwards, false)
   }
 
-  const toggleInteractive = () => {
-    const next = !interactiveRef.current
-    interactiveRef.current = next
-    setInteractive(next)
-    if (next) termRef.current?.focus()
+  const toggleConnection = async () => {
+    if (connected) {
+      const ok = await disconnectSession(sessionId)
+      if (!ok) return
+      setConnected(false)
+      termRef.current?.writeLocal('· 已断开（端口已关闭，可再次连接）')
+    } else {
+      const ok = await reconnectSession(sessionId)
+      if (!ok) return
+      setConnected(true)
+      termRef.current?.writeLocal(
+        `· 已重新连接 ${session.portName} @ ${session.baudRate} 波特`,
+      )
+    }
   }
 
   return (
@@ -223,7 +219,8 @@ export function SessionPane({
         caseSensitive={caseSensitive}
         result={searchResult}
         enhance={settings.enhance}
-        interactive={interactive}
+        connected={connected}
+        readOnly={!interactive}
         localEcho={settings.localEcho}
         onOpenSearch={() => setSearchOpen(true)}
         onCloseSearch={closeSearch}
@@ -234,7 +231,7 @@ export function SessionPane({
         onToggleEnhance={() =>
           updateSettings({ enhance: !settings.enhance })
         }
-        onToggleInteractive={toggleInteractive}
+        onToggleConnection={() => void toggleConnection()}
         onToggleLocalEcho={() =>
           updateSettings({ localEcho: !settings.localEcho })
         }
@@ -248,7 +245,7 @@ export function SessionPane({
           scrollback={settings.maxLines}
           enhance={settings.enhance}
           rules={settings.highlightRules ?? []}
-          readOnly={!active || !interactive}
+          readOnly={!active || !interactive || !connected}
           autoCopy={settings.autoCopy}
           localEcho={settings.localEcho}
           onInput={(data) =>
@@ -258,7 +255,7 @@ export function SessionPane({
         />
       </div>
 
-      <SendBar sessionId={sessionId} enabled />
+      <SendBar sessionId={sessionId} enabled={connected} />
     </div>
   )
 }

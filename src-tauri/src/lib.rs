@@ -43,6 +43,8 @@ pub fn run() {
             commands::list_ports,
             commands::connect,
             commands::disconnect,
+            commands::reconnect,
+            commands::close_session,
             commands::get_session,
             commands::open_session_window,
             commands::send_input,

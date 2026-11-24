@@ -1,11 +1,14 @@
-//! 会话（串口连接）相关命令：一个会话 = 一个串口 + 独立读写线程 + 独立日志。
+//! 会话（串口连接）相关命令。
+//!
+//! 生命周期：connect 创建会话（live 连接）→ disconnect 关闭串口但保留会话/标签
+//! → reconnect 用会话保存的配置重新打开 → close_session 彻底移除。
 
 use std::sync::atomic::Ordering;
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
-use crate::model::{AppState, Profile};
+use crate::model::{AppState, Profile, SessionRecord};
 use crate::serial::{self, LogLine, TxPayload};
 
 #[derive(Serialize)]
@@ -15,6 +18,19 @@ pub struct ConnectInfo {
     pub port_name: String,
     pub baud_rate: u32,
     pub session_dir: Option<String>,
+    pub interactive: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionInfo {
+    pub id: u64,
+    pub profile_name: String,
+    pub port_name: String,
+    pub baud_rate: u32,
+    pub session_dir: Option<String>,
+    pub interactive: bool,
+    pub connected: bool,
 }
 
 #[tauri::command]
@@ -34,23 +50,92 @@ pub async fn connect(
         port_name: conn.port_name.clone(),
         baud_rate: conn.baud_rate,
         session_dir: conn.session_dir.clone(),
+        interactive: profile.interactive,
     };
-    inner.sessions.insert(session_id, conn);
+    inner.sessions.insert(
+        session_id,
+        SessionRecord {
+            profile,
+            live: Some(conn),
+            session_dir: info.session_dir.clone(),
+        },
+    );
     Ok(info)
 }
 
 #[tauri::command]
 pub async fn disconnect(state: State<'_, AppState>, session_id: u64) -> Result<(), String> {
     let mut inner = state.inner.lock().unwrap();
-    if let Some(conn) = inner.sessions.remove(&session_id) {
-        conn.stop.store(true, Ordering::SeqCst);
-        if let Ok(mut slot) = conn.session.lock() {
-            if let Some(logger) = slot.as_mut() {
-                logger.write_line(&serial::now_ts(), "SYS", "--- 主动断开 ---");
-                logger.flush();
+    if let Some(record) = inner.sessions.get_mut(&session_id) {
+        if let Some(live) = record.live.take() {
+            live.stop.store(true, Ordering::SeqCst);
+            if let Ok(mut slot) = live.session.lock() {
+                if let Some(logger) = slot.as_mut() {
+                    logger.write_line(&serial::now_ts(), "SYS", "--- 主动断开 ---");
+                    logger.flush();
+                }
             }
+            drop(live.writer);
         }
-        drop(conn.writer);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn reconnect(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    session_id: u64,
+) -> Result<SessionInfo, String> {
+    let mut inner = state.inner.lock().unwrap();
+    let profile = {
+        let record = inner
+            .sessions
+            .get(&session_id)
+            .ok_or_else(|| "会话不存在".to_string())?;
+        if record.live.is_some() {
+            return Err("会话已连接".into());
+        }
+        record.profile.clone()
+    };
+
+    let settings = inner.settings.clone();
+    let sessions_dir = state.paths.sessions_dir.clone();
+    let conn = serial::open_connection(app, session_id, &profile, &settings, &sessions_dir)?;
+    let session_dir = conn.session_dir.clone();
+
+    let record = inner
+        .sessions
+        .get_mut(&session_id)
+        .ok_or_else(|| "会话不存在".to_string())?;
+    record.live = Some(conn);
+    record.session_dir = session_dir.clone();
+
+    Ok(SessionInfo {
+        id: session_id,
+        profile_name: profile.name.clone(),
+        port_name: profile.port_name.clone(),
+        baud_rate: profile.baud_rate,
+        session_dir,
+        interactive: profile.interactive,
+        connected: true,
+    })
+}
+
+#[tauri::command]
+pub async fn close_session(state: State<'_, AppState>, session_id: u64) -> Result<(), String> {
+    let mut inner = state.inner.lock().unwrap();
+    if let Some(record) = inner.sessions.remove(&session_id) {
+        if let Some(live) = record.live {
+            live.stop.store(true, Ordering::SeqCst);
+            if let Ok(mut slot) = live.session.lock() {
+                if let Some(logger) = slot.as_mut() {
+                    logger.write_line(&serial::now_ts(), "SYS", "--- 关闭会话 ---");
+                    logger.flush();
+                }
+            }
+            drop(live.writer);
+        }
     }
     Ok(())
 }
@@ -67,10 +152,11 @@ pub async fn send_input(
 ) -> Result<(), String> {
     let payload = {
         let mut inner = state.inner.lock().unwrap();
-        let conn = inner
+        let record = inner
             .sessions
             .get_mut(&session_id)
             .ok_or_else(|| "会话不存在".to_string())?;
+        let live = record.live.as_mut().ok_or_else(|| "会话未连接".to_string())?;
         let bytes = if as_hex {
             serial::parse_hex(&data)?
         } else {
@@ -79,8 +165,8 @@ pub async fn send_input(
         if bytes.is_empty() {
             return Ok(());
         }
-        conn.writer.write_bytes(&bytes)?;
-        conn.counters
+        live.writer.write_bytes(&bytes)?;
+        live.counters
             .tx
             .fetch_add(bytes.len() as u64, Ordering::Relaxed);
         if !log {
@@ -101,7 +187,7 @@ pub async fn send_input(
             }
         });
         let ts = serial::now_ts();
-        if let Ok(mut slot) = conn.session.lock() {
+        if let Ok(mut slot) = live.session.lock() {
             if let Some(logger) = slot.as_mut() {
                 logger.write_line(&ts, "TX", &text);
                 logger.flush();
@@ -128,15 +214,16 @@ pub async fn set_lines(
     rts: Option<bool>,
 ) -> Result<(), String> {
     let mut inner = state.inner.lock().unwrap();
-    let conn = inner
+    let record = inner
         .sessions
         .get_mut(&session_id)
         .ok_or_else(|| "会话不存在".to_string())?;
+    let live = record.live.as_mut().ok_or_else(|| "会话未连接".to_string())?;
     if let Some(value) = dtr {
-        conn.writer.set_dtr(value)?;
+        live.writer.set_dtr(value)?;
     }
     if let Some(value) = rts {
-        conn.writer.set_rts(value)?;
+        live.writer.set_rts(value)?;
     }
     Ok(())
 }
@@ -161,15 +248,23 @@ pub async fn get_status(
 ) -> Result<StatusInfo, String> {
     let inner = state.inner.lock().unwrap();
     Ok(match inner.sessions.get(&session_id) {
-        Some(conn) => StatusInfo {
-            connected: true,
-            port_name: Some(conn.port_name.clone()),
-            baud_rate: Some(conn.baud_rate),
-            profile_name: Some(conn.profile_name.clone()),
-            session_id: Some(conn.session_id),
-            rx_bytes: conn.counters.rx.load(Ordering::Relaxed),
-            tx_bytes: conn.counters.tx.load(Ordering::Relaxed),
-            session_dir: conn.session_dir.clone(),
+        Some(record) => StatusInfo {
+            connected: record.live.is_some(),
+            port_name: Some(record.profile.port_name.clone()),
+            baud_rate: Some(record.profile.baud_rate),
+            profile_name: Some(record.profile.name.clone()),
+            session_id: Some(session_id),
+            rx_bytes: record
+                .live
+                .as_ref()
+                .map(|live| live.counters.rx.load(Ordering::Relaxed))
+                .unwrap_or(0),
+            tx_bytes: record
+                .live
+                .as_ref()
+                .map(|live| live.counters.tx.load(Ordering::Relaxed))
+                .unwrap_or(0),
+            session_dir: record.session_dir.clone(),
         },
         None => StatusInfo {
             connected: false,
@@ -184,32 +279,24 @@ pub async fn get_status(
     })
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SessionInfo {
-    pub id: u64,
-    pub profile_name: String,
-    pub port_name: String,
-    pub baud_rate: u32,
-    pub session_dir: Option<String>,
-}
-
 #[tauri::command]
 pub async fn get_session(
     state: State<'_, AppState>,
     session_id: u64,
 ) -> Result<SessionInfo, String> {
     let inner = state.inner.lock().unwrap();
-    let conn = inner
+    let record = inner
         .sessions
         .get(&session_id)
         .ok_or_else(|| "会话不存在".to_string())?;
     Ok(SessionInfo {
         id: session_id,
-        profile_name: conn.profile_name.clone(),
-        port_name: conn.port_name.clone(),
-        baud_rate: conn.baud_rate,
-        session_dir: conn.session_dir.clone(),
+        profile_name: record.profile.name.clone(),
+        port_name: record.profile.port_name.clone(),
+        baud_rate: record.profile.baud_rate,
+        session_dir: record.session_dir.clone(),
+        interactive: record.profile.interactive,
+        connected: record.live.is_some(),
     })
 }
 
@@ -239,7 +326,12 @@ pub async fn open_session_window(
         inner
             .sessions
             .get(&session_id)
-            .map(|conn| format!("SerialTool — {} ({})", conn.profile_name, conn.port_name))
+            .map(|record| {
+                format!(
+                    "SerialTool — {} ({})",
+                    record.profile.name, record.profile.port_name
+                )
+            })
             .unwrap_or_else(|| "SerialTool".into())
     };
 

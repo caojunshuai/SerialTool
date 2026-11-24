@@ -22,6 +22,8 @@ export interface Profile {
   flowControl: FlowControl
   dtr: boolean
   rts: boolean
+  /** 交互式终端：键盘输入是否发给设备 */
+  interactive: boolean
   createdAt: number
   updatedAt: number
 }
@@ -84,6 +86,7 @@ export interface ConnectInfo {
   portName: string
   baudRate: number
   sessionDir?: string | null
+  interactive: boolean
 }
 
 export interface StatusInfo {
@@ -111,6 +114,8 @@ export interface SessionMeta {
   portName: string
   baudRate: number
   sessionDir: string | null
+  interactive: boolean
+  connected: boolean
 }
 
 /** 独立窗口按 sessionId 拉取会话信息 */
@@ -120,4 +125,6 @@ export interface SessionInfo {
   portName: string
   baudRate: number
   sessionDir: string | null
+  interactive: boolean
+  connected: boolean
 }

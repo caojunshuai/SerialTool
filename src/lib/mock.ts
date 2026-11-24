@@ -67,6 +67,7 @@ function seed(): Db {
         flowControl: 'none',
         dtr: true,
         rts: true,
+        interactive: true,
         createdAt: seedTime,
         updatedAt: seedTime,
       },
@@ -81,6 +82,7 @@ function seed(): Db {
         flowControl: 'none',
         dtr: true,
         rts: true,
+        interactive: true,
         createdAt: seedTime - 60_000,
         updatedAt: seedTime - 60_000,
       },
@@ -95,6 +97,7 @@ function seed(): Db {
         flowControl: 'none',
         dtr: true,
         rts: true,
+        interactive: true,
         createdAt: seedTime - 120_000,
         updatedAt: seedTime - 120_000,
       },
@@ -147,6 +150,8 @@ interface MockSession {
   lastCr: boolean
   atLineStart: boolean
   demo: boolean
+  connected: boolean
+  interactive: boolean
   timer?: ReturnType<typeof setInterval>
 }
 
@@ -213,10 +218,14 @@ function stopDemo(session: MockSession) {
   }
 }
 
-function runDemoCommand(session: MockSession): string {
+function runDemoCommand(session: MockSession): {
+  text: string
+  tui: boolean
+} {
   const cmd = session.input.trim()
   session.input = ''
   let out = ''
+  let tui = false
   const push = (line: string) => {
     out += line + '\r\n'
   }
@@ -224,8 +233,24 @@ function runDemoCommand(session: MockSession): string {
     case '':
       break
     case 'help':
-      push('help | uname -a | ls | pwd | date | uptime | echo <text> | clear')
+      push('help | uname -a | ls | pwd | date | uptime | top | echo <text> | clear')
       break
+    case 'top': {
+      // 模拟不走 alt screen 的 top：光标定位 + 整屏重绘
+      tui = true
+      const rows = [
+        'top - 19:28:33 up 12 days,  3:04,  1 user,  load average: 0.08, 0.12, 0.09',
+        'Tasks: 128 total,   1 running, 127 sleeping,   0 stopped,   0 zombie',
+        '  PID USER      PR  NI    VIRT    RES  %CPU  %MEM     TIME+ COMMAND',
+        '  633 root      20   0       0      0   0.0   0.0   0:00.00 [isf_vext_tsk]',
+        '  712 root      20   0    2500   1800   1.8   0.1   0:01.32 top',
+        '   74 root      20   0       0      0   0.0   0.0   0:00.00 [iq_tsk]',
+        '   48 root      20   0       0      0   0.0   0.0   0:00.00 [vpe_drv_proc]',
+        '  295 root      20   0    1572   1100   1.1   0.1   0:00.12 sys_log_save',
+      ]
+      out = '\x1b[2J\x1b[H' + rows.join('\r\n')
+      break
+    }
     case 'uname':
     case 'uname -a':
       push('Linux demo 6.1.0-serial #1 SMP PREEMPT_DYNAMIC x86_64 GNU/Linux')
@@ -246,8 +271,17 @@ function runDemoCommand(session: MockSession): string {
       if (cmd.startsWith('echo ')) push(cmd.slice(5))
       else push(`sh: ${cmd}: command not found`)
   }
-  out += 'root@demo:~# '
-  return out
+  if (!tui) out += 'root@demo:~# '
+  return { text: out, tui }
+}
+
+function schedulePrompt(session: MockSession) {
+  // 屏幕程序退出后回到 shell 提示符
+  setTimeout(() => {
+    if (!session.connected) return
+    emitChunk(session.id, '\r\nroot@demo:~# ')
+    session.atLineStart = false
+  }, 1500)
 }
 
 function demoWrite(session: MockSession, data: string) {
@@ -256,13 +290,17 @@ function demoWrite(session: MockSession, data: string) {
     if (ch === '\r') {
       session.lastCr = true
       echo += '\r\n'
-      echo += runDemoCommand(session)
+      const result = runDemoCommand(session)
+      echo += result.text
+      if (result.tui) schedulePrompt(session)
     } else if (ch === '\n') {
       if (session.lastCr) {
         session.lastCr = false
       } else {
         echo += '\r\n'
-        echo += runDemoCommand(session)
+        const result = runDemoCommand(session)
+        echo += result.text
+        if (result.tui) schedulePrompt(session)
       }
     } else if (ch === '\x7f' || ch === '\b') {
       if (session.input) {
@@ -285,6 +323,7 @@ function demoWrite(session: MockSession, data: string) {
 function sendInput(args: Record<string, unknown>) {
   const session = sessionFromArgs(args)
   if (!session) throw new Error('会话不存在')
+  if (!session.connected) throw new Error('会话未连接')
   const data = String(args.data ?? '')
   const asHex = Boolean(args.asHex)
   const log = Boolean(args.log)
@@ -340,6 +379,8 @@ export async function mockInvoke<T>(
         lastCr: false,
         atLineStart: true,
         demo: profile.portName === 'demo://live',
+        connected: true,
+        interactive: profile.interactive !== false,
       }
       sessions.set(session.id, session)
       if (session.demo) {
@@ -358,6 +399,7 @@ export async function mockInvoke<T>(
         portName: session.port,
         baudRate: session.baud,
         sessionDir: null,
+        interactive: session.interactive,
       } satisfies ConnectInfo as unknown as T
     }
 
@@ -365,9 +407,34 @@ export async function mockInvoke<T>(
       const session = sessionFromArgs(args)
       if (session) {
         stopDemo(session)
+        session.connected = false
+      }
+      return undefined as T
+    }
+
+    case 'close_session': {
+      const session = sessionFromArgs(args)
+      if (session) {
+        stopDemo(session)
         sessions.delete(session.id)
       }
       return undefined as T
+    }
+
+    case 'reconnect': {
+      const session = sessionFromArgs(args)
+      if (!session) throw new Error('会话不存在')
+      session.connected = true
+      if (session.demo && session.timer === undefined) startDemo(session)
+      return {
+        id: session.id,
+        profileName: session.profileName,
+        portName: session.port,
+        baudRate: session.baud,
+        sessionDir: null,
+        interactive: session.interactive,
+        connected: true,
+      } as unknown as T
     }
 
     case 'send_input':
@@ -392,7 +459,7 @@ export async function mockInvoke<T>(
         } satisfies StatusInfo as unknown as T
       }
       return {
-        connected: true,
+        connected: session.connected,
         portName: session.port,
         baudRate: session.baud,
         profileName: session.profileName,
@@ -445,6 +512,8 @@ export async function mockInvoke<T>(
           portName: session.port,
           baudRate: session.baud,
           sessionDir: null,
+          interactive: session.interactive,
+          connected: session.connected,
         } as unknown as T
       }
       // 浏览器里每个标签页是独立 JS 上下文，拿不到主页面内存中的会话；
@@ -455,6 +524,8 @@ export async function mockInvoke<T>(
         portName: 'demo://live',
         baudRate: 115200,
         sessionDir: null,
+        interactive: true,
+        connected: false,
       } as unknown as T
     }
 

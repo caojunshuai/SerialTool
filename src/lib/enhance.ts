@@ -217,8 +217,8 @@ export class LogEnhancer {
   private atLineStart = true
   private pendingEscape = ''
 
-  reset() {
-    this.atLineStart = true
+  reset(atLineStart = true) {
+    this.atLineStart = atLineStart
     this.pendingEscape = ''
   }
 

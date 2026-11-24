@@ -23,6 +23,7 @@ function blankProfile(port: string): Profile {
     flowControl: 'none',
     dtr: true,
     rts: true,
+    interactive: true,
     createdAt: Date.now(),
     updatedAt: Date.now(),
   }
@@ -201,6 +202,15 @@ export function ProfileModal({
             onChange={(value) => patch({ rts: value })}
             label="RTS"
             description="连接时拉高请求发送引脚"
+          />
+        </div>
+
+        <div className="col-span-2 rounded-lg border border-white/10 bg-black/20 p-3">
+          <Toggle
+            checked={form.interactive}
+            onChange={(value) => patch({ interactive: value })}
+            label="交互式终端"
+            description="开启后键盘输入会发送到设备；纯日志设备关闭可避免误发指令"
           />
         </div>
       </div>

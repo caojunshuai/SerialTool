@@ -35,6 +35,8 @@ export function DetachedSession({ sessionId }: { sessionId: number }) {
           portName: info.portName,
           baudRate: info.baudRate,
           sessionDir: info.sessionDir,
+          interactive: info.interactive,
+          connected: info.connected,
         })
       } catch (err) {
         if (cancelled) return

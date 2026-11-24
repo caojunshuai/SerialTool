@@ -13,6 +13,7 @@ export function StatusBar() {
   const notify = useStore((s) => s.notify)
 
   const session = sessions.find((item) => item.id === activeId) ?? null
+  const connected = session?.connected ?? false
   const status = activeId !== null ? statuses[activeId] : undefined
   const rx = status?.rxBytes ?? 0
   const tx = status?.txBytes ?? 0
@@ -24,19 +25,19 @@ export function StatusBar() {
       <span
         className={cx(
           'flex items-center gap-1.5',
-          session ? 'text-emerald-400' : 'text-zinc-400',
+          connected ? 'text-emerald-400' : 'text-zinc-400',
         )}
       >
         <span
           className={cx(
             'h-1.5 w-1.5 rounded-full',
-            session
+            connected
               ? 'bg-emerald-400 shadow-[0_0_6px_1px] shadow-emerald-400/60'
               : 'bg-zinc-600',
           )}
         />
         {session
-          ? `${session.portName} @ ${session.baudRate}`
+          ? `${session.portName} @ ${session.baudRate}${connected ? '' : '（已断开）'}`
           : '未连接'}
       </span>
       <span className="text-zinc-600">|</span>

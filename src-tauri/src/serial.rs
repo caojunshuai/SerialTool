@@ -364,8 +364,6 @@ pub fn open_connection(
             session.clone(),
         );
         return Ok(Connection {
-            session_id,
-            profile_name: profile.name.clone(),
             port_name: profile.port_name.clone(),
             baud_rate: profile.baud_rate,
             writer: WriterHandle::Demo(writer),
@@ -402,8 +400,6 @@ pub fn open_connection(
     );
 
     Ok(Connection {
-        session_id,
-        profile_name: profile.name.clone(),
         port_name: profile.port_name.clone(),
         baud_rate: profile.baud_rate,
         writer: WriterHandle::Serial(writer),

@@ -11,6 +11,7 @@ import type {
   MacroFormat,
   PortInfo,
   Profile,
+  SessionInfo,
   SessionMeta,
   Settings,
   StatusInfo,
@@ -55,6 +56,9 @@ interface AppStore {
   closeSession: (sessionId: number) => Promise<void>
   setActiveSession: (sessionId: number | null) => void
   setSessionStatus: (sessionId: number, status: StatusInfo) => void
+  setSessionConnection: (sessionId: number, connected: boolean) => void
+  disconnectSession: (sessionId: number) => Promise<boolean>
+  reconnectSession: (sessionId: number) => Promise<boolean>
 
   saveProfile: (profile: Profile) => Promise<void>
   deleteProfile: (id: string) => Promise<void>
@@ -109,7 +113,15 @@ export const useStore = create<AppStore>((set, get) => ({
       if (!settings.highlightRules || settings.highlightRules.length === 0) {
         settings.highlightRules = defaultRules()
       }
-      set({ settings, profiles: boot.profiles, macros: boot.macros })
+      set({
+        settings,
+        // 老数据没有 interactive 字段，默认按交互式处理
+        profiles: boot.profiles.map((profile) => ({
+          ...profile,
+          interactive: profile.interactive !== false,
+        })),
+        macros: boot.macros,
+      })
       await get().refreshPorts()
       set({ ready: true })
     } catch (err) {
@@ -157,6 +169,8 @@ export const useStore = create<AppStore>((set, get) => ({
         portName: info.portName,
         baudRate: info.baudRate,
         sessionDir: info.sessionDir ?? null,
+        interactive: info.interactive !== false,
+        connected: true,
       }
       set({
         sessions: [...get().sessions, meta],
@@ -177,7 +191,7 @@ export const useStore = create<AppStore>((set, get) => ({
 
   async closeSession(sessionId) {
     try {
-      await invoke('disconnect', { sessionId })
+      await invoke('close_session', { sessionId })
     } catch {
       /* 端口可能已被拔出 */
     }
@@ -206,6 +220,48 @@ export const useStore = create<AppStore>((set, get) => ({
   setSessionStatus(sessionId, status) {
     if (!get().sessions.some((s) => s.id === sessionId)) return
     set({ statuses: { ...get().statuses, [sessionId]: status } })
+  },
+
+  setSessionConnection(sessionId, connected) {
+    if (!get().sessions.some((s) => s.id === sessionId)) return
+    set({
+      sessions: get().sessions.map((session) =>
+        session.id === sessionId ? { ...session, connected } : session,
+      ),
+    })
+  },
+
+  async disconnectSession(sessionId) {
+    try {
+      await invoke('disconnect', { sessionId })
+      get().setSessionConnection(sessionId, false)
+      return true
+    } catch (err) {
+      get().notify('error', errorText(err))
+      return false
+    }
+  },
+
+  async reconnectSession(sessionId) {
+    try {
+      const info = await invoke<SessionInfo>('reconnect', { sessionId })
+      set({
+        sessions: get().sessions.map((session) =>
+          session.id === sessionId
+            ? {
+                ...session,
+                connected: true,
+                interactive: info.interactive,
+                sessionDir: info.sessionDir ?? session.sessionDir,
+              }
+            : session,
+        ),
+      })
+      return true
+    } catch (err) {
+      get().notify('error', errorText(err))
+      return false
+    }
   },
 
   async saveProfile(profile) {

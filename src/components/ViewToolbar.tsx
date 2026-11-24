@@ -6,8 +6,9 @@ import {
   Highlighter,
   Keyboard,
   Lock,
+  Plug,
   Search,
-  Terminal,
+  Unplug,
   X,
 } from 'lucide-react'
 
@@ -20,7 +21,8 @@ interface ViewToolbarProps {
   caseSensitive: boolean
   result: SearchResult
   enhance: boolean
-  interactive: boolean
+  connected: boolean
+  readOnly: boolean
   localEcho: boolean
   onOpenSearch: () => void
   onCloseSearch: () => void
@@ -29,7 +31,7 @@ interface ViewToolbarProps {
   onPrev: () => void
   onNext: () => void
   onToggleEnhance: () => void
-  onToggleInteractive: () => void
+  onToggleConnection: () => void
   onToggleLocalEcho: () => void
   onClear: () => void
 }
@@ -48,22 +50,32 @@ export function ViewToolbar(props: ViewToolbarProps) {
     <div className="flex h-9 shrink-0 items-center gap-2 border-b border-white/10 bg-[#0a0e17] px-3">
       <button
         type="button"
-        onClick={props.onToggleInteractive}
+        onClick={props.onToggleConnection}
         title={
-          props.interactive
-            ? '已识别为终端，键盘输入会发送到设备；点击可切回只读'
-            : '未检测到终端提示符：输入不会发送。点击启用键盘输入'
+          props.connected
+            ? '关闭串口，保留标签和历史；可再次连接'
+            : '用会话保存的配置重新打开串口'
         }
         className={cx(
-          'flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2 text-[11px] transition-colors',
-          props.interactive
-            ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-300'
-            : 'border-amber-500/25 bg-amber-500/10 text-amber-300 hover:bg-amber-500/15',
+          'flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[11px] transition-colors',
+          props.connected
+            ? 'border-red-500/25 bg-red-500/10 text-red-300 hover:bg-red-500/20'
+            : 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/20',
         )}
       >
-        {props.interactive ? <Terminal size={13} /> : <Lock size={12} />}
-        {props.interactive ? '可交互' : '只读'}
+        {props.connected ? <Unplug size={13} /> : <Plug size={13} />}
+        {props.connected ? '断开' : '连接'}
       </button>
+
+      {props.connected && props.readOnly && (
+        <span
+          title="连接配置里关闭了交互式终端，键盘输入不会发给设备"
+          className="flex h-7 shrink-0 items-center gap-1 rounded-md border border-amber-500/20 bg-amber-500/10 px-1.5 text-[10px] text-amber-300"
+        >
+          <Lock size={10} />
+          只读
+        </span>
+      )}
 
       <span className="text-[11px] text-zinc-600">|</span>
 
