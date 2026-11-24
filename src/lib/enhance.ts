@@ -194,20 +194,41 @@ function renderLine(line: string, rules: CompiledRule[]): string {
 }
 
 /**
- * ANSI 感知的染色。按行切分只是为了限制单行正则的匹配范围，
- * 半行也会立即输出（否则 shell 提示符要等到换行才出现）。
+ * ANSI 感知的染色。按行缓冲：整行到齐后再跑正则，避免串口分块把
+ * `20:20:30:135` 这类 token 切断导致同一格式时高亮时不亮。
+ * 行尾最多压 TAIL_IDLE 时间（由 TerminalView 空闲刷新），
+ * 只有 \r 的进度条会按 \r 切段吐出，不会一直憋着。
  */
+const MAX_TAIL = 4096
+
 export class LogEnhancer {
+  /** 当前行尚未输出的部分：等换行或空闲刷新时再染色输出 */
+  private tail = ''
+  /** 结尾处不完整的转义序列，等下一块补齐 */
   private pendingEscape = ''
 
   reset() {
+    this.tail = ''
     this.pendingEscape = ''
+  }
+
+  hasTail(): boolean {
+    return this.tail.length > 0
+  }
+
+  /** 取出并染色当前行尾（提示符、空闲刷新、切换模式前调用） */
+  takeTail(rules: CompiledRule[]): string {
+    if (!this.tail) return ''
+    const text = this.tail
+    this.tail = ''
+    return renderLine(text, rules)
   }
 
   push(text: string, rules: CompiledRule[]): string {
     if (!text) return ''
-    let buffer = this.pendingEscape + text
+    let buffer = this.pendingEscape + this.tail + text
     this.pendingEscape = ''
+    this.tail = ''
 
     const incomplete = findIncompleteEscape(buffer)
     if (incomplete >= 0) {
@@ -222,9 +243,22 @@ export class LogEnhancer {
       out += renderLine(buffer.slice(0, newline + 1), rules)
       buffer = buffer.slice(newline + 1)
     }
-    if (buffer.length > 0) {
-      out += renderLine(buffer, rules)
+
+    // 进度条只发 \r：把最后一个 \r 之前的内容先输出，避免一直攒着
+    const cr = buffer.lastIndexOf('\r')
+    if (cr >= 0) {
+      out += renderLine(buffer.slice(0, cr + 1), rules)
+      buffer = buffer.slice(cr + 1)
     }
+
+    // 超长且没有换行的行不要无限缓存
+    if (buffer.length > MAX_TAIL) {
+      const keep = 256
+      out += renderLine(buffer.slice(0, buffer.length - keep), rules)
+      buffer = buffer.slice(buffer.length - keep)
+    }
+
+    this.tail = buffer
     return out
   }
 }

@@ -61,6 +61,8 @@ const SCREEN_SEQ = /\x1b\[[0-9;]*H/
 const PROMPT_TAIL =
   /(?:^|[\r\n])[^\r\n]{0,80}(?:[#$>]\s?|login:\s*|Password:\s*)$/
 const SCREEN_IDLE_MS = 8000
+/** 行尾最多压这么久，等整行到齐再染色（提示符/按键回显几乎无感） */
+const TAIL_IDLE_MS = 20
 const MAX_SCROLLBACK = 50_000
 
 /** 时间戳列：[HH:MM:SS.mmm] */
@@ -104,6 +106,9 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
       row: number
       length: number
     } | null>(null)
+    const tailTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
+      undefined,
+    )
     const enhancerRef = useRef<LogEnhancer>(new LogEnhancer())
     const altRef = useRef(false)
     const screenRef = useRef(false)
@@ -146,6 +151,9 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
       rulesRef.current = compileRules(props.rules)
     }, [props.rules])
     useEffect(() => {
+      // 关闭增强前把暂存的行尾先吐出去，避免丢字
+      const pending = enhancerRef.current.takeTail([])
+      if (pending) termRef.current?.write(pending)
       enhanceRef.current = props.enhance
       enhancerRef.current.reset()
       screenRef.current = false
@@ -466,6 +474,12 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
         const viewBottom = viewTop + rows - 1
         for (let abs = viewTop; abs <= viewBottom; abs += 1) ensure(abs)
 
+        // 3) 光标所在行（最新行）即使还没有内容也显示时间戳
+        if (!hasStamp(current)) {
+          const marker = term.registerMarker(0)
+          if (marker) insertStamp({ marker, text: now })
+        }
+
         paint()
       }
 
@@ -495,7 +509,12 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
       observer.observe(host)
 
       const dataSub = term.onData((data) => {
-        if (localEchoRef.current) term.write(data)
+        if (localEchoRef.current) {
+          // 先把增强层暂存的行尾吐出来，保证回显顺序
+          const tail = enhancerRef.current.takeTail(rulesRef.current)
+          if (tail) term.write(tail)
+          term.write(data)
+        }
         onInputRef.current(data)
       })
 
@@ -523,6 +542,10 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
       return () => {
         cancelAnimationFrame(raf)
         if (copyTimer) clearTimeout(copyTimer)
+        if (tailTimerRef.current !== undefined) {
+          clearTimeout(tailTimerRef.current)
+          tailTimerRef.current = undefined
+        }
         dataSub.dispose()
         resultsSub.dispose()
         selectionSub.dispose()
@@ -552,6 +575,38 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
             return enhancerRef.current.push(text, rulesRef.current)
           }
           return text
+        }
+
+        /** 去掉增强层暂存的行尾（切换模式/写本地行/空闲时先放出来） */
+        const takeTail = () => {
+          if (altRef.current || screenRef.current) return ''
+          return enhancerRef.current.takeTail(rulesRef.current)
+        }
+
+        const flushTail = (onDone?: () => void) => {
+          const term = termRef.current
+          if (!term) return
+          const tail = takeTail()
+          if (tail) term.write(tail, onDone)
+          else onDone?.()
+        }
+
+        /** 行尾最多压 TAIL_IDLE_MS，之后带着高亮吐出去 */
+        const scheduleTail = () => {
+          if (tailTimerRef.current !== undefined) {
+            clearTimeout(tailTimerRef.current)
+          }
+          tailTimerRef.current = setTimeout(() => {
+            tailTimerRef.current = undefined
+            flushTail(() => syncRef.current())
+          }, TAIL_IDLE_MS)
+        }
+
+        const cancelTail = () => {
+          if (tailTimerRef.current !== undefined) {
+            clearTimeout(tailTimerRef.current)
+            tailTimerRef.current = undefined
+          }
         }
 
         const writeStream = (text: string, onDone?: () => void) => {
@@ -601,7 +656,8 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
               out += renderText(rest)
               break
             }
-            out += renderText(rest.slice(0, index)) + sequence
+            // 切换全屏模式前，先把握着的行尾按原顺序吐出去
+            out += renderText(rest.slice(0, index)) + takeTail() + sequence
             enhancerRef.current.reset()
             if (kind === 'alt') {
               altRef.current = true
@@ -639,14 +695,20 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
             }
 
             writeStream(text, () => syncRef.current())
+            scheduleTail()
           },
           writeLocal(text: string) {
             const term = termRef.current
             if (!term) return
-            const prefix = term.buffer.active.cursorX > 0 ? '\r\n' : ''
+            cancelTail()
+            // 先放出暂存的行尾，光标位置才准
+            const tail = takeTail()
+            if (tail) term.write(tail)
+            const prefix = tail || term.buffer.active.cursorX > 0 ? '\r\n' : ''
             writeStream(prefix + text + '\r\n', () => syncRef.current())
           },
           clear() {
+            cancelTail()
             for (const stamp of stampsRef.current) stamp.marker.dispose()
             stampsRef.current = []
             stampHeadRef.current = 0
@@ -661,6 +723,7 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
             paintRef.current()
           },
           resetStream() {
+            cancelTail()
             enhancerRef.current.reset()
             altRef.current = false
             screenRef.current = false
