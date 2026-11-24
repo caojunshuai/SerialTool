@@ -41,10 +41,17 @@ pnpm dev           # 仅前端，浏览器打开 http://127.0.0.1:5173
 ## 构建
 
 ```bash
-pnpm tauri build
+pnpm tauri build              # release exe + NSIS 安装包
+pnpm tauri build --no-bundle  # 只出 release exe，跳过安装包
 ```
 
-产物：`src-tauri/target/release/bundle/nsis/SerialTool_0.1.0_x64-setup.exe`
+产物：
+
+- `src-tauri/target/release/serialtool.exe`（单文件，约 3.6 MB，双击即用）
+- `src-tauri/target/release/bundle/nsis/SerialTool_0.1.0_x64-setup.exe`（安装包）
+
+> 生成 NSIS 安装包时 Tauri 需要从 GitHub 下载 NSIS 3.13 工具链，国内网络可能超时导致打包失败。
+> 此时用 `--no-bundle` 出单文件 exe 即可，或挂代理后重跑（编译有缓存，只会重新打包）。
 
 ## 数据目录
 
