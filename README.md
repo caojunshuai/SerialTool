@@ -52,11 +52,15 @@ pnpm tauri build --no-bundle  # 只出 release exe，跳过安装包
 
 产物：
 
-- `src-tauri/target/release/serialtool.exe`（单文件，约 3.6 MB，双击即用）
-- `src-tauri/target/release/bundle/nsis/SerialTool_0.1.0_x64-setup.exe`（安装包）
+- `src-tauri/target/release/serialtool.exe`（约 3.5 MB）
+- `src-tauri/target/release/WebView2Loader.dll`（GNU 工具链动态依赖，**必须和 exe 放在同一目录**）
+- `src-tauri/target/release/bundle/nsis/SerialTool_0.1.0_x64-setup.exe`（安装包，会把 DLL 一起打进去）
+
+分发时把 `serialtool.exe` 和 `WebView2Loader.dll` 放进同一个文件夹即可（Win10/11 自带 WebView2 运行时）。
+想要真正单文件 exe，需要改用 MSVC 工具链构建（`x86_64-pc-windows-msvc`）。
 
 > 生成 NSIS 安装包时 Tauri 需要从 GitHub 下载 NSIS 3.13 工具链，国内网络可能超时导致打包失败。
-> 此时用 `--no-bundle` 出单文件 exe 即可，或挂代理后重跑（编译有缓存，只会重新打包）。
+> 此时用 `--no-bundle` 出 exe + dll 即可，或挂代理后重跑（编译有缓存，只会重新打包）。
 
 ## 数据目录
 
