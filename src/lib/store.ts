@@ -14,7 +14,6 @@ import type {
   Profile,
   Settings,
   StatusInfo,
-  ViewMode,
 } from './types'
 
 export interface ToastMsg {
@@ -24,13 +23,12 @@ export interface ToastMsg {
 }
 
 export const fallbackSettings: Settings = {
-  maxLines: 200_000,
-  showTimestamps: true,
+  maxLines: 20_000,
   autoCopy: true,
   saveSession: true,
   localEcho: false,
   fontSize: 13,
-  activeView: 'log',
+  enhance: true,
   lastProfileId: null,
   highlightRules: null,
 }
@@ -60,7 +58,6 @@ interface AppStore {
   sendMacro: (macro: Macro) => Promise<boolean>
   terminalInput: (data: string) => void
   updateSettings: (patch: Partial<Settings>) => void
-  setView: (view: ViewMode) => void
   saveProfile: (profile: Profile) => Promise<void>
   deleteProfile: (id: string) => Promise<void>
   saveMacro: (macro: Macro) => Promise<void>
@@ -121,6 +118,11 @@ export const useStore = create<AppStore>((set, get) => ({
     try {
       const boot = await invoke<Bootstrap>('bootstrap')
       const settings: Settings = { ...fallbackSettings, ...boot.settings }
+      // 老版本可能把回滚行数存得很大，这里统一收敛到 xterm 能承受的范围
+      settings.maxLines = Math.min(
+        50_000,
+        Math.max(1_000, settings.maxLines || fallbackSettings.maxLines),
+      )
       if (!settings.highlightRules || settings.highlightRules.length === 0) {
         settings.highlightRules = defaultRules()
       }
@@ -251,11 +253,6 @@ export const useStore = create<AppStore>((set, get) => ({
     const settings = { ...get().settings, ...patch }
     set({ settings })
     persistSettings(settings)
-  },
-
-  setView(view) {
-    if (get().settings.activeView === view) return
-    get().updateSettings({ activeView: view })
   },
 
   async saveProfile(profile) {

@@ -73,16 +73,16 @@ export function SettingsModal({
       <Section title="显示与交互">
         <div className="grid grid-cols-2 gap-x-6">
           <Toggle
-            checked={settings.showTimestamps}
-            onChange={(value) => updateSettings({ showTimestamps: value })}
-            label="日志显示时间戳"
-            description="新写入的行会带上 HH:MM:SS.mmm"
+            checked={settings.enhance}
+            onChange={(value) => updateSettings({ enhance: value })}
+            label="时间戳 + 规则高亮"
+            description="行首注入时间戳并按规则着色；vi/top 等全屏程序运行时自动暂停"
           />
           <Toggle
             checked={settings.autoCopy}
             onChange={(value) => updateSettings({ autoCopy: value })}
             label="选中自动复制"
-            description="鼠标选中接收区文字后立即写入剪贴板"
+            description="鼠标选中终端文字后立即写入剪贴板"
           />
           <Toggle
             checked={settings.localEcho}
@@ -98,17 +98,21 @@ export function SettingsModal({
           />
         </div>
         <div className="mt-3 grid grid-cols-2 gap-3">
-          <Field label="最大保留行数" hint="超出后自动丢弃最早的行">
+          <Field label="终端回滚行数" hint="最多 50000">
             <Input
               type="number"
               value={settings.maxLines}
               min={1000}
-              step={10000}
+              max={50000}
+              step={1000}
               onChange={(event) =>
                 updateSettings({
-                  maxLines: Math.max(
-                    1000,
-                    Number(event.target.value.replace(/[^\d]/g, '')) || 1000,
+                  maxLines: Math.min(
+                    50000,
+                    Math.max(
+                      1000,
+                      Number(event.target.value.replace(/[^\d]/g, '')) || 1000,
+                    ),
                   ),
                 })
               }

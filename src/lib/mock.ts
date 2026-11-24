@@ -1,6 +1,5 @@
 import type {
   ConnectInfo,
-  LogLine,
   Macro,
   Profile,
   Settings,
@@ -46,13 +45,12 @@ interface Db {
 function seed(): Db {
   return {
     settings: {
-      maxLines: 200_000,
-      showTimestamps: true,
+      maxLines: 20_000,
       autoCopy: true,
       saveSession: true,
       localEcho: false,
       fontSize: 13,
-      activeView: 'log',
+      enhance: true,
       lastProfileId: 'p-demo',
       highlightRules: null,
     },
@@ -129,6 +127,7 @@ let currentBaud = 115200
 let tick = 0
 let inputBuf = ''
 let lastCr = false
+let demoAtLineStart = true
 let timer: ReturnType<typeof setInterval> | undefined
 
 function tsNow(): string {
@@ -137,8 +136,8 @@ function tsNow(): string {
   return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`
 }
 
-function emitChunk(lines: LogLine[], text: string) {
-  emit('serial://chunk', { sessionId, lines, text })
+function emitChunk(text: string) {
+  emit('serial://chunk', { sessionId, text })
 }
 
 function fakeLine(): string {
@@ -174,19 +173,18 @@ function startDemo() {
   timer = setInterval(() => {
     const line = fakeLine()
     rxBytes += line.length
-    emitChunk([{ ts: tsNow(), dir: 'rx', text: line }], line + '\r\n')
+    const prefix = demoAtLineStart ? '' : '\r\n'
+    demoAtLineStart = true
+    emitChunk(`${prefix}${line}\r\n`)
   }, 900)
 }
 
-function runDemoCommand(): { text: string; lines: LogLine[] } {
+function runDemoCommand(): string {
   const cmd = inputBuf.trim()
   inputBuf = ''
-  const lines: LogLine[] = []
   let out = ''
-  if (cmd) lines.push({ ts: tsNow(), dir: 'rx', text: `root@demo:~# ${cmd}` })
   const push = (line: string) => {
     out += line + '\r\n'
-    lines.push({ ts: tsNow(), dir: 'rx', text: line })
   }
   switch (cmd) {
     case '':
@@ -215,27 +213,22 @@ function runDemoCommand(): { text: string; lines: LogLine[] } {
       else push(`sh: ${cmd}: command not found`)
   }
   out += 'root@demo:~# '
-  return { text: out, lines }
+  return out
 }
 
 function demoWrite(data: string) {
   let echo = ''
-  const lines: LogLine[] = []
   for (const ch of data) {
     if (ch === '\r') {
       lastCr = true
       echo += '\r\n'
-      const result = runDemoCommand()
-      echo += result.text
-      lines.push(...result.lines)
+      echo += runDemoCommand()
     } else if (ch === '\n') {
       if (lastCr) {
         lastCr = false
       } else {
         echo += '\r\n'
-        const result = runDemoCommand()
-        echo += result.text
-        lines.push(...result.lines)
+        echo += runDemoCommand()
       }
     } else if (ch === '\x7f' || ch === '\b') {
       if (inputBuf) {
@@ -251,7 +244,8 @@ function demoWrite(data: string) {
     }
   }
   rxBytes += echo.length
-  if (echo || lines.length) emitChunk(lines, echo)
+  demoAtLineStart = echo.endsWith('\n')
+  if (echo) emitChunk(echo)
 }
 
 function stopDemo() {
@@ -317,11 +311,12 @@ export async function mockInvoke<T>(
       tick = 0
       inputBuf = ''
       lastCr = false
+      demoAtLineStart = true
       if (currentPort === 'demo://live') {
         // 稍后推送，确保前端已经拿到 sessionId
         setTimeout(() => {
+          demoAtLineStart = false
           emitChunk(
-            [{ ts: tsNow(), dir: 'sys', text: '演示设备已连接（模拟 Linux 终端）' }],
             'SerialTool demo device (emulated Linux 6.1.0)\r\nroot@demo:~# ',
           )
         }, 60)

@@ -17,6 +17,8 @@ pub struct DemoState {
     pub input: String,
     pub tick: u32,
     pub last_cr: bool,
+    /// 输出是否停在行首，用于在内核日志前面补换行
+    pub at_line_start: bool,
 }
 
 pub struct DemoWriter {
@@ -35,6 +37,7 @@ pub fn create() -> (DemoReader, DemoWriter) {
         input: String::new(),
         tick: 0,
         last_cr: false,
+        at_line_start: true,
     }));
     (
         DemoReader {
@@ -81,6 +84,10 @@ impl DemoWriter {
                 }
                 _ => {}
             }
+        }
+        if !bytes.is_empty() {
+            // 回显字符或提示符结尾，都停在行中
+            st.at_line_start = false;
         }
     }
 }
@@ -145,12 +152,17 @@ impl DemoReader {
         if !self.booted {
             self.booted = true;
             st.out.extend(BANNER.as_bytes());
+            st.at_line_start = false;
         }
         if st.out.is_empty() && self.last_log.elapsed() >= Duration::from_millis(1400) {
             self.last_log = Instant::now();
             st.tick += 1;
+            if !st.at_line_start {
+                st.out.extend(b"\r\n");
+            }
             let line = fake_log(st.tick);
             st.out.extend(line.as_bytes());
+            st.at_line_start = true;
         }
         let n = buf.len().min(st.out.len());
         for slot in buf.iter_mut().take(n) {

@@ -1,19 +1,64 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
+import { SearchAddon } from '@xterm/addon-search'
+
+import { copyText } from '../lib/clipboard'
+import {
+  compileRules,
+  LogEnhancer,
+  type CompiledRule,
+} from '../lib/enhance'
+import type { HighlightRule } from '../lib/types'
+
+export interface SearchResult {
+  index: number
+  count: number
+}
 
 export interface TerminalHandle {
+  /** 设备下行文本（已解码） */
   write: (text: string) => void
+  /** 本地生成的行（连接提示、只读模式下的发送回显） */
+  writeLocal: (text: string) => void
   clear: () => void
+  /** 新连接建立时重置行状态 */
+  resetStream: () => void
   focus: () => void
   fit: () => void
   scrollToBottom: () => void
+  find: (
+    query: string,
+    caseSensitive: boolean,
+    backwards: boolean,
+    incremental: boolean,
+  ) => boolean
+  clearSearch: () => void
 }
 
 interface TerminalViewProps {
   fontSize: number
+  scrollback: number
+  enhance: boolean
+  rules: HighlightRule[]
+  readOnly: boolean
+  autoCopy: boolean
   localEcho: boolean
   onInput: (data: string) => void
+  onSearchResults: (result: SearchResult) => void
+}
+
+const ALT_ON = /\x1b\[\?(?:1049|1047|47)h/
+const ALT_OFF = /\x1b\[\?(?:1049|1047|47)l/
+const MAX_SCROLLBACK = 50_000
+
+const SEARCH_DECORATIONS = {
+  matchBackground: '#4a3c00',
+  matchBorder: '#a16207',
+  matchOverviewRuler: '#facc15',
+  activeMatchBackground: '#a16207',
+  activeMatchBorder: '#fde047',
+  activeMatchColorOverviewRuler: '#fbbf24',
 }
 
 export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
@@ -21,16 +66,59 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
     const hostRef = useRef<HTMLDivElement>(null)
     const termRef = useRef<Terminal | null>(null)
     const fitRef = useRef<FitAddon | null>(null)
-    const onInputRef = useRef(props.onInput)
+    const searchRef = useRef<SearchAddon | null>(null)
+    const enhancerRef = useRef<LogEnhancer>(new LogEnhancer())
+    const altRef = useRef(false)
+    const suppressCopyRef = useRef(0)
+
+    const enhanceRef = useRef(props.enhance)
+    const rulesRef = useRef<CompiledRule[]>([])
+    const autoCopyRef = useRef(props.autoCopy)
     const localEchoRef = useRef(props.localEcho)
+    const onInputRef = useRef(props.onInput)
+    const onResultsRef = useRef(props.onSearchResults)
 
     useEffect(() => {
       onInputRef.current = props.onInput
     }, [props.onInput])
-
+    useEffect(() => {
+      onResultsRef.current = props.onSearchResults
+    }, [props.onSearchResults])
+    useEffect(() => {
+      autoCopyRef.current = props.autoCopy
+    }, [props.autoCopy])
     useEffect(() => {
       localEchoRef.current = props.localEcho
     }, [props.localEcho])
+    useEffect(() => {
+      rulesRef.current = compileRules(props.rules)
+    }, [props.rules])
+    useEffect(() => {
+      enhanceRef.current = props.enhance
+      enhancerRef.current.reset()
+    }, [props.enhance])
+    useEffect(() => {
+      const term = termRef.current
+      if (!term) return
+      term.options.disableStdin = props.readOnly
+    }, [props.readOnly])
+    useEffect(() => {
+      const term = termRef.current
+      if (!term) return
+      term.options.fontSize = props.fontSize
+      const host = hostRef.current
+      if (host && host.clientWidth > 0) {
+        try {
+          fitRef.current?.fit()
+        } catch {
+          /* noop */
+        }
+      }
+    }, [props.fontSize])
+    useEffect(() => {
+      const term = termRef.current
+      if (term) term.options.scrollback = clampScrollback(props.scrollback)
+    }, [props.scrollback])
 
     useEffect(() => {
       const host = hostRef.current
@@ -41,8 +129,10 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
         fontSize: props.fontSize,
         lineHeight: 1.25,
         cursorBlink: true,
-        scrollback: 20_000,
+        scrollback: clampScrollback(props.scrollback),
         convertEol: false,
+        disableStdin: props.readOnly,
+        allowProposedApi: true,
         theme: {
           background: '#080c14',
           foreground: '#d4d4d8',
@@ -69,9 +159,14 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
       })
       const fit = new FitAddon()
       term.loadAddon(fit)
+      const search = new SearchAddon()
+      term.loadAddon(search)
       term.open(host)
       termRef.current = term
       fitRef.current = fit
+      searchRef.current = search
+      enhancerRef.current.reset()
+      altRef.current = false
 
       const safeFit = () => {
         if (host.clientWidth === 0 || host.clientHeight === 0) return
@@ -85,67 +180,148 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
       const observer = new ResizeObserver(safeFit)
       observer.observe(host)
 
-      const sub = term.onData((data) => {
+      const dataSub = term.onData((data) => {
         if (localEchoRef.current) term.write(data)
         onInputRef.current(data)
+      })
+
+      const resultsSub = search.onDidChangeResults((event) => {
+        onResultsRef.current({
+          index: event.resultIndex,
+          count: event.resultCount,
+        })
+      })
+
+      let copyTimer: ReturnType<typeof setTimeout> | undefined
+      const selectionSub = term.onSelectionChange(() => {
+        if (!autoCopyRef.current) return
+        if (Date.now() < suppressCopyRef.current) return
+        const selection = term.getSelection()
+        if (!selection.trim()) return
+        if (copyTimer) clearTimeout(copyTimer)
+        copyTimer = setTimeout(() => {
+          void copyText(selection)
+        }, 180)
       })
 
       term.focus()
 
       return () => {
         cancelAnimationFrame(raf)
-        sub.dispose()
+        if (copyTimer) clearTimeout(copyTimer)
+        dataSub.dispose()
+        resultsSub.dispose()
+        selectionSub.dispose()
         observer.disconnect()
         term.dispose()
         termRef.current = null
         fitRef.current = null
+        searchRef.current = null
       }
     }, [])
 
-    useEffect(() => {
-      const term = termRef.current
-      if (!term) return
-      term.options.fontSize = props.fontSize
-      const host = hostRef.current
-      if (host && host.clientWidth > 0) {
-        try {
-          fitRef.current?.fit()
-        } catch {
-          /* noop */
-        }
-      }
-    }, [props.fontSize])
-
     useImperativeHandle(
       ref,
-      () => ({
-        write(text: string) {
+      () => {
+        const emit = (text: string) => {
           const term = termRef.current
-          if (!term) return
-          const buffer = term.buffer.active
-          const atBottom = buffer.viewportY >= buffer.baseY - 1
-          // 用户没有往上翻时保持贴底；往上翻时不要抢滚动位置
-          term.write(text, () => {
-            if (atBottom) term.scrollToBottom()
-          })
-        },
-        clear() {
-          termRef.current?.clear()
-        },
-        focus() {
-          termRef.current?.focus()
-        },
-        fit() {
-          try {
-            fitRef.current?.fit()
-          } catch {
-            /* noop */
+          if (!term || !text) return
+          if (enhanceRef.current && !altRef.current) {
+            term.write(
+              enhancerRef.current.push(text, rulesRef.current, true),
+            )
+          } else {
+            term.write(text)
           }
-        },
-        scrollToBottom() {
-          termRef.current?.scrollToBottom()
-        },
-      }),
+        }
+
+        const writeStream = (text: string) => {
+          if (!text) return
+          let rest = text
+          let guard = 0
+          while (rest && guard++ < 200) {
+            const marker = altRef.current ? ALT_OFF : ALT_ON
+            const match = marker.exec(rest)
+            if (!match) {
+              emit(rest)
+              return
+            }
+            const index = match.index
+            const sequence = match[0]
+            emit(rest.slice(0, index))
+            termRef.current?.write(sequence)
+            altRef.current = !altRef.current
+            enhancerRef.current.reset()
+            rest = rest.slice(index + sequence.length)
+          }
+        }
+
+        return {
+          write(text: string) {
+            // xterm 自己解析 alt screen，这里以它的缓冲区状态为准做校正，
+            // 防止切换序列被拆包时误判
+            const term = termRef.current
+            if (term) {
+              altRef.current = term.buffer.active.type === 'alternate'
+            }
+            writeStream(text)
+          },
+          writeLocal(text: string) {
+            const term = termRef.current
+            if (!term) return
+            const prefix = term.buffer.active.cursorX > 0 ? '\r\n' : ''
+            writeStream(prefix + text + '\r\n')
+          },
+          clear() {
+            enhancerRef.current.reset()
+            altRef.current = false
+            termRef.current?.reset()
+          },
+          resetStream() {
+            enhancerRef.current.reset()
+            altRef.current = false
+          },
+          focus() {
+            termRef.current?.focus()
+          },
+          fit() {
+            try {
+              fitRef.current?.fit()
+            } catch {
+              /* noop */
+            }
+          },
+          scrollToBottom() {
+            termRef.current?.scrollToBottom()
+          },
+          find(
+            query: string,
+            caseSensitive: boolean,
+            backwards: boolean,
+            incremental: boolean,
+          ) {
+            const search = searchRef.current
+            if (!search) return false
+            if (!query) {
+              search.clearDecorations()
+              return false
+            }
+            suppressCopyRef.current = Date.now() + 400
+            const options = {
+              caseSensitive,
+              incremental,
+              decorations: SEARCH_DECORATIONS,
+            }
+            return backwards
+              ? search.findPrevious(query, options)
+              : search.findNext(query, options)
+          },
+          clearSearch() {
+            suppressCopyRef.current = Date.now() + 200
+            searchRef.current?.clearDecorations()
+          },
+        }
+      },
       [],
     )
 
@@ -156,3 +332,8 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
     )
   },
 )
+
+function clampScrollback(value: number): number {
+  if (!Number.isFinite(value)) return 20_000
+  return Math.min(MAX_SCROLLBACK, Math.max(1_000, Math.floor(value)))
+}

@@ -1,4 +1,3 @@
-export type ViewMode = 'log' | 'terminal'
 export type MacroFormat = 'text' | 'hex'
 export type AppendMode = 'none' | 'cr' | 'lf' | 'crlf'
 export type Parity = 'none' | 'odd' | 'even'
@@ -48,12 +47,12 @@ export interface HighlightRule {
 
 export interface Settings {
   maxLines: number
-  showTimestamps: boolean
   autoCopy: boolean
   saveSession: boolean
   localEcho: boolean
   fontSize: number
-  activeView: ViewMode
+  /** 行首时间戳 + 规则高亮；全屏 TUI 运行时自动暂停 */
+  enhance: boolean
   lastProfileId?: string | null
   highlightRules?: HighlightRule[] | null
 }
@@ -66,7 +65,6 @@ export interface LogLine {
 
 export interface ChunkPayload {
   sessionId: number
-  lines: LogLine[]
   text: string
 }
 

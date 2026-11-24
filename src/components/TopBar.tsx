@@ -1,8 +1,8 @@
-import { Plug, RefreshCw, ScrollText, Settings, Terminal, Unplug } from 'lucide-react'
+import { Plug, RefreshCw, Settings, Unplug } from 'lucide-react'
 
 import { BAUD_RATES } from '../lib/constants'
 import { useStore } from '../lib/store'
-import { Button, cx, IconButton, Input, Select } from './ui'
+import { Button, IconButton, Input, Select } from './ui'
 
 export function TopBar({ onOpenSettings }: { onOpenSettings: () => void }) {
   const ports = useStore((s) => s.ports)
@@ -10,12 +10,10 @@ export function TopBar({ onOpenSettings }: { onOpenSettings: () => void }) {
   const draftBaud = useStore((s) => s.draftBaud)
   const connection = useStore((s) => s.connection)
   const busy = useStore((s) => s.busy)
-  const view = useStore((s) => s.settings.activeView)
   const refreshPorts = useStore((s) => s.refreshPorts)
   const setDraft = useStore((s) => s.setDraft)
   const connect = useStore((s) => s.connect)
   const disconnect = useStore((s) => s.disconnect)
-  const setView = useStore((s) => s.setView)
 
   const connected = Boolean(connection)
 
@@ -92,35 +90,6 @@ export function TopBar({ onOpenSettings }: { onOpenSettings: () => void }) {
       </Button>
 
       <div className="flex-1" />
-
-      <div className="flex shrink-0 items-center rounded-md border border-white/10 bg-black/25 p-0.5">
-        <button
-          type="button"
-          onClick={() => setView('log')}
-          className={cx(
-            'flex h-6 items-center gap-1.5 rounded px-2.5 text-[11px] transition-colors',
-            view === 'log'
-              ? 'bg-white/[0.09] text-zinc-100 shadow-sm'
-              : 'text-zinc-500 hover:text-zinc-300',
-          )}
-        >
-          <ScrollText size={12} />
-          日志
-        </button>
-        <button
-          type="button"
-          onClick={() => setView('terminal')}
-          className={cx(
-            'flex h-6 items-center gap-1.5 rounded px-2.5 text-[11px] transition-colors',
-            view === 'terminal'
-              ? 'bg-white/[0.09] text-zinc-100 shadow-sm'
-              : 'text-zinc-500 hover:text-zinc-300',
-          )}
-        >
-          <Terminal size={12} />
-          终端
-        </button>
-      </div>
 
       <IconButton title="设置" onClick={onOpenSettings}>
         <Settings size={15} />

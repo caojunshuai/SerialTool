@@ -70,12 +70,12 @@ fn default_true() -> bool {
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub max_lines: usize,
-    pub show_timestamps: bool,
     pub auto_copy: bool,
     pub save_session: bool,
     pub local_echo: bool,
     pub font_size: u32,
-    pub active_view: String,
+    /// 行首时间戳 + 规则高亮
+    pub enhance: bool,
     pub last_profile_id: Option<String>,
     /// None 表示"使用前端内置默认规则"
     pub highlight_rules: Option<Vec<HighlightRule>>,
@@ -84,13 +84,12 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            max_lines: 200_000,
-            show_timestamps: true,
+            max_lines: 20_000,
             auto_copy: true,
             save_session: true,
             local_echo: false,
             font_size: 13,
-            active_view: "log".into(),
+            enhance: true,
             last_profile_id: None,
             highlight_rules: None,
         }

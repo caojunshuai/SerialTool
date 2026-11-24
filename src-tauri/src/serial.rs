@@ -25,8 +25,7 @@ pub struct LogLine {
 #[serde(rename_all = "camelCase")]
 pub struct ChunkPayload {
     pub session_id: u64,
-    pub lines: Vec<LogLine>,
-    /// 原始解码文本（供终端视图逐字节还原 ANSI 流）
+    /// 原始解码文本（终端按原样渲染，时间戳/高亮由前端注入）
     pub text: String,
 }
 
@@ -428,18 +427,16 @@ fn spawn_reader(
         .spawn(move || {
             let mut decoder = Utf8Stream::default();
             let mut splitter = LineSplitter::default();
-            let mut pending: Vec<LogLine> = Vec::new();
             let mut terminal_text = String::new();
             let mut last_emit = Instant::now();
             let mut buf = [0u8; 16 * 1024];
 
-            let flush = |pending: &mut Vec<LogLine>, terminal_text: &mut String| {
-                if pending.is_empty() && terminal_text.is_empty() {
+            let flush = |terminal_text: &mut String| {
+                if terminal_text.is_empty() {
                     return;
                 }
                 let payload = ChunkPayload {
                     session_id,
-                    lines: std::mem::take(pending),
                     text: std::mem::take(terminal_text),
                 };
                 let _ = app.emit("serial://chunk", payload);
@@ -463,6 +460,7 @@ fn spawn_reader(
                         let text = decoder.push(bytes);
                         if !text.is_empty() {
                             terminal_text.push_str(&text);
+                            // 行切分只为会话日志服务，终端拿完整原始文本
                             let mut raw_lines = Vec::with_capacity(4);
                             splitter.push(&text, &mut raw_lines);
                             for raw in raw_lines {
@@ -473,18 +471,13 @@ fn spawn_reader(
                                         logger.write_line(&ts, "RX", &clean);
                                     }
                                 }
-                                pending.push(LogLine {
-                                    ts,
-                                    dir: "rx".into(),
-                                    text: clean,
-                                });
                             }
                         }
                     }
                     Err(ref err) if err.kind() == std::io::ErrorKind::TimedOut => {}
                     Err(err) => {
                         if !stop.load(Ordering::Relaxed) {
-                            flush(&mut pending, &mut terminal_text);
+                            flush(&mut terminal_text);
                             let _ = app.emit(
                                 "serial://status",
                                 StatusEvent {
@@ -499,7 +492,7 @@ fn spawn_reader(
                 }
 
                 if last_emit.elapsed() >= Duration::from_millis(40) {
-                    flush(&mut pending, &mut terminal_text);
+                    flush(&mut terminal_text);
                     if let Ok(mut slot) = session.lock() {
                         if let Some(logger) = slot.as_mut() {
                             logger.flush();
@@ -509,25 +502,22 @@ fn spawn_reader(
                 }
             }
 
-            // 收尾：把解码残余、未换行的尾巴都吐出来
+            // 收尾：把解码残余、未换行的尾巴都吐给终端和日志
             let mut rest = decoder.flush();
             rest.push_str(&splitter.flush());
-            for raw in rest.split('\n') {
-                let clean = strip_ansi(raw.trim_end_matches('\r'));
-                if clean.is_empty() {
-                    continue;
-                }
-                let ts = now_ts();
-                if let Ok(mut slot) = session.lock() {
-                    if let Some(logger) = slot.as_mut() {
-                        logger.write_line(&ts, "RX", &clean);
+            if !rest.is_empty() {
+                terminal_text.push_str(&rest);
+                for raw in rest.split('\n') {
+                    let clean = strip_ansi(raw.trim_end_matches('\r'));
+                    if clean.is_empty() {
+                        continue;
+                    }
+                    if let Ok(mut slot) = session.lock() {
+                        if let Some(logger) = slot.as_mut() {
+                            logger.write_line(&now_ts(), "RX", &clean);
+                        }
                     }
                 }
-                pending.push(LogLine {
-                    ts,
-                    dir: "rx".into(),
-                    text: clean,
-                });
             }
             if let Ok(mut slot) = session.lock() {
                 if let Some(logger) = slot.as_mut() {
@@ -535,7 +525,7 @@ fn spawn_reader(
                     logger.flush();
                 }
             }
-            flush(&mut pending, &mut terminal_text);
+            flush(&mut terminal_text);
             if !stop.load(Ordering::Relaxed) {
                 let _ = app.emit(
                     "serial://status",

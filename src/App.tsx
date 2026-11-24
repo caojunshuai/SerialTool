@@ -1,16 +1,20 @@
 import { useEffect, useRef, useState } from 'react'
 
-import { LogView, type LogViewHandle } from './components/LogView'
 import { MacroModal } from './components/MacroModal'
 import { ProfileModal } from './components/ProfileModal'
 import { SendBar } from './components/SendBar'
 import { SettingsModal } from './components/SettingsModal'
 import { Sidebar } from './components/Sidebar'
 import { StatusBar } from './components/StatusBar'
-import { TerminalView, type TerminalHandle } from './components/TerminalView'
+import {
+  TerminalView,
+  type SearchResult,
+  type TerminalHandle,
+} from './components/TerminalView'
 import { Toast } from './components/Toast'
 import { TopBar } from './components/TopBar'
 import { ViewToolbar } from './components/ViewToolbar'
+import { stripAnsi } from './lib/enhance'
 import { invoke, listen } from './lib/ipc'
 import { useStore } from './lib/store'
 import type {
@@ -23,6 +27,10 @@ import type {
   TxPayload,
 } from './lib/types'
 
+/** 行尾像 shell 提示符，或出现登录提示，就认为对端是终端 */
+const PROMPT_RE =
+  /(?:^|[\r\n])[^\r\n]{0,80}(?:[#$>]\s?|login:\s*|Password:\s*)$/
+
 export default function App() {
   const ready = useStore((s) => s.ready)
   const init = useStore((s) => s.init)
@@ -34,16 +42,20 @@ export default function App() {
   const sendMacro = useStore((s) => s.sendMacro)
   const updateSettings = useStore((s) => s.updateSettings)
 
-  const logRef = useRef<LogViewHandle>(null)
   const termRef = useRef<TerminalHandle>(null)
   const prevConnectionRef = useRef<AppConnection | null>(null)
 
-  const [follow, setFollow] = useState(true)
+  const [interactive, setInteractive] = useState(false)
+  const interactiveRef = useRef(false)
+  const promptTailRef = useRef('')
+
   const [searchOpen, setSearchOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [caseSensitive, setCaseSensitive] = useState(false)
-  const [matchCount, setMatchCount] = useState(0)
-  const [matchIndex, setMatchIndex] = useState(0)
+  const [searchResult, setSearchResult] = useState<SearchResult>({
+    index: -1,
+    count: 0,
+  })
 
   const [profileModal, setProfileModal] = useState<{
     open: boolean
@@ -54,8 +66,6 @@ export default function App() {
     macro: Macro | null
   }>({ open: false, macro: null })
   const [settingsOpen, setSettingsOpen] = useState(false)
-
-  const view = settings.activeView
 
   useEffect(() => {
     void init()
@@ -81,14 +91,30 @@ export default function App() {
     void register<ChunkPayload>('serial://chunk', (payload) => {
       const active = useStore.getState().connection?.sessionId
       if (active === undefined || payload.sessionId !== active) return
-      if (payload.lines.length > 0) logRef.current?.append(payload.lines)
-      if (payload.text) termRef.current?.write(payload.text)
+      if (!payload.text) return
+      termRef.current?.write(payload.text)
+
+      // 被动识别对端是否为终端：出现提示符 / 登录提示即放开输入
+      if (!interactiveRef.current) {
+        const plain = stripAnsi(payload.text)
+        if (plain) {
+          const tail = (promptTailRef.current + plain).slice(-500)
+          promptTailRef.current = tail
+          if (PROMPT_RE.test(tail)) {
+            interactiveRef.current = true
+            setInteractive(true)
+          }
+        }
+      }
     })
 
     void register<TxPayload>('serial://tx', (payload) => {
       const active = useStore.getState().connection?.sessionId
       if (active === undefined || payload.sessionId !== active) return
-      logRef.current?.append([payload.line])
+      // 交互式终端由设备回显；只读设备把发送内容打到本地，方便确认
+      if (!interactiveRef.current) {
+        termRef.current?.writeLocal(`→ ${payload.line.text}`)
+      }
     })
 
     void register<StatusEvent>('serial://status', (payload) => {
@@ -110,19 +136,27 @@ export default function App() {
     }
   }, [])
 
-  // 连接 / 断开时在日志里打标记
+  // 连接 / 断开：重置识别状态并在终端里打标记
   useEffect(() => {
     const prev = prevConnectionRef.current
     prevConnectionRef.current = connection
     if (connection && (!prev || prev.sessionId !== connection.sessionId)) {
-      setFollow(true)
-      logRef.current?.appendSystem(
-        `已连接 ${connection.portName} @ ${connection.baudRate} 波特`,
+      promptTailRef.current = ''
+      interactiveRef.current = false
+      setInteractive(false)
+      termRef.current?.resetStream()
+      termRef.current?.writeLocal(
+        `· 已连接 ${connection.portName} @ ${connection.baudRate} 波特`,
       )
-      requestAnimationFrame(() => termRef.current?.fit())
+      requestAnimationFrame(() => {
+        termRef.current?.fit()
+        termRef.current?.focus()
+        termRef.current?.scrollToBottom()
+      })
     } else if (!connection && prev) {
-      logRef.current?.appendSystem('连接已断开')
-      setFollow(true)
+      termRef.current?.writeLocal('· 连接已断开')
+      interactiveRef.current = false
+      setInteractive(false)
     }
   }, [connection])
 
@@ -166,30 +200,13 @@ export default function App() {
     return () => clearInterval(timer)
   }, [loopingId, macros, connection, sendMacro, setLooping])
 
-  // 视图切换
-  useEffect(() => {
-    if (view === 'terminal') {
-      setSearchOpen(false)
-      requestAnimationFrame(() => {
-        termRef.current?.fit()
-        termRef.current?.focus()
-        termRef.current?.scrollToBottom()
-      })
-    } else {
-      // 切回日志时总是回到最新，避免隐藏期间重新布局把"跟随"判成暂停
-      setFollow(true)
-      requestAnimationFrame(() => logRef.current?.scrollToBottom())
-    }
-  }, [view])
-
-  // 快捷键
+  // 快捷键（捕获阶段，避免 Ctrl+F / Ctrl+1~9 被 xterm 当作字节发给设备）
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.ctrlKey && event.key.toLowerCase() === 'f') {
         event.preventDefault()
-        if (useStore.getState().settings.activeView === 'log') {
-          setSearchOpen(true)
-        }
+        event.stopPropagation()
+        setSearchOpen(true)
         return
       }
       if (
@@ -201,48 +218,48 @@ export default function App() {
         const macro = useStore.getState().macros[Number(event.key) - 1]
         if (macro) {
           event.preventDefault()
+          event.stopPropagation()
           void useStore.getState().sendMacro(macro)
         }
         return
       }
       if (event.key === 'Escape') setSearchOpen(false)
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [])
 
-  // 搜索计数（防抖）
+  // 搜索防抖：输入时高亮全部并跳到第一个
   useEffect(() => {
-    if (view !== 'log' || !searchOpen || !query) {
-      setMatchCount(0)
-      setMatchIndex(0)
-      return
-    }
+    if (!searchOpen) return
     const timer = setTimeout(() => {
-      const total = logRef.current?.recount(query, caseSensitive) ?? 0
-      setMatchCount(total)
-      setMatchIndex(total > 0 ? 1 : 0)
-    }, 200)
+      if (!query) {
+        termRef.current?.clearSearch()
+        setSearchResult({ index: -1, count: 0 })
+        return
+      }
+      termRef.current?.find(query, caseSensitive, false, true)
+    }, 180)
     return () => clearTimeout(timer)
-  }, [query, caseSensitive, searchOpen, view])
+  }, [query, caseSensitive, searchOpen])
 
-  const search = (dir: 1 | -1) => {
-    if (!query) return
-    const position = logRef.current?.findNext(dir) ?? 0
-    const total = logRef.current?.recount(query, caseSensitive) ?? 0
-    setMatchIndex(position)
-    setMatchCount(total)
-    setFollow(false)
+  const closeSearch = () => {
+    setSearchOpen(false)
+    setQuery('')
+    setSearchResult({ index: -1, count: 0 })
+    termRef.current?.clearSearch()
   }
 
-  const clearView = () => {
-    if (view === 'log') {
-      logRef.current?.clear()
-      setMatchCount(0)
-      setMatchIndex(0)
-    } else {
-      termRef.current?.clear()
-    }
+  const searchStep = (backwards: boolean) => {
+    if (!query) return
+    termRef.current?.find(query, caseSensitive, backwards, false)
+  }
+
+  const toggleInteractive = () => {
+    const next = !interactiveRef.current
+    interactiveRef.current = next
+    setInteractive(next)
+    if (next) termRef.current?.focus()
   }
 
   if (!ready) {
@@ -267,56 +284,42 @@ export default function App() {
 
         <main className="flex min-w-0 flex-1 flex-col">
           <ViewToolbar
-            view={view}
             searchOpen={searchOpen}
             query={query}
             caseSensitive={caseSensitive}
-            count={matchCount}
-            index={matchIndex}
-            follow={follow}
+            result={searchResult}
+            enhance={settings.enhance}
+            interactive={interactive}
             localEcho={settings.localEcho}
             onOpenSearch={() => setSearchOpen(true)}
-            onCloseSearch={() => {
-              setSearchOpen(false)
-              setQuery('')
-            }}
+            onCloseSearch={closeSearch}
             onQueryChange={setQuery}
             onToggleCase={() => setCaseSensitive((value) => !value)}
-            onPrev={() => search(-1)}
-            onNext={() => search(1)}
-            onToggleFollow={() => setFollow((value) => !value)}
+            onPrev={() => searchStep(true)}
+            onNext={() => searchStep(false)}
+            onToggleEnhance={() =>
+              updateSettings({ enhance: !settings.enhance })
+            }
+            onToggleInteractive={toggleInteractive}
             onToggleLocalEcho={() =>
               updateSettings({ localEcho: !settings.localEcho })
             }
-            onClear={clearView}
-            onOpenRules={() => setSettingsOpen(true)}
+            onClear={() => termRef.current?.clear()}
           />
 
           <div className="relative min-h-0 flex-1">
-            <div className={view === 'log' ? 'absolute inset-0' : 'hidden'}>
-              <LogView
-                ref={logRef}
-                rules={settings.highlightRules ?? []}
-                query={query}
-                caseSensitive={caseSensitive}
-                follow={follow}
-                onFollowChange={setFollow}
-                autoCopy={settings.autoCopy}
-                showTimestamps={settings.showTimestamps}
-                maxLines={settings.maxLines}
-                fontSize={settings.fontSize}
-              />
-            </div>
-            <div
-              className={view === 'terminal' ? 'absolute inset-0' : 'hidden'}
-            >
-              <TerminalView
-                ref={termRef}
-                fontSize={settings.fontSize}
-                localEcho={settings.localEcho}
-                onInput={(data) => useStore.getState().terminalInput(data)}
-              />
-            </div>
+            <TerminalView
+              ref={termRef}
+              fontSize={settings.fontSize}
+              scrollback={settings.maxLines}
+              enhance={settings.enhance}
+              rules={settings.highlightRules ?? []}
+              readOnly={!interactive}
+              autoCopy={settings.autoCopy}
+              localEcho={settings.localEcho}
+              onInput={(data) => useStore.getState().terminalInput(data)}
+              onSearchResults={setSearchResult}
+            />
           </div>
 
           <SendBar />
