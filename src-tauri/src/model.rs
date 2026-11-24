@@ -78,7 +78,9 @@ pub struct Settings {
     pub save_session: bool,
     pub local_echo: bool,
     pub font_size: u32,
-    /// 行首时间戳 + 规则高亮
+    /// 独立时间戳列
+    pub timestamps: bool,
+    /// 规则高亮
     pub enhance: bool,
     pub last_profile_id: Option<String>,
     /// None 表示"使用前端内置默认规则"
@@ -93,6 +95,7 @@ impl Default for Settings {
             save_session: true,
             local_echo: false,
             font_size: 13,
+            timestamps: true,
             enhance: true,
             last_profile_id: None,
             highlight_rules: None,

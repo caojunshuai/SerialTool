@@ -29,6 +29,7 @@ export const fallbackSettings: Settings = {
   saveSession: true,
   localEcho: false,
   fontSize: 13,
+  timestamps: true,
   enhance: true,
   lastProfileId: null,
   highlightRules: null,

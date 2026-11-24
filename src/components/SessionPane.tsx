@@ -218,6 +218,7 @@ export function SessionPane({
         query={query}
         caseSensitive={caseSensitive}
         result={searchResult}
+        timestamps={settings.timestamps}
         enhance={settings.enhance}
         connected={connected}
         readOnly={!interactive}
@@ -228,6 +229,9 @@ export function SessionPane({
         onToggleCase={() => setCaseSensitive((value) => !value)}
         onPrev={() => searchStep(true)}
         onNext={() => searchStep(false)}
+        onToggleTimestamps={() =>
+          updateSettings({ timestamps: !settings.timestamps })
+        }
         onToggleEnhance={() =>
           updateSettings({ enhance: !settings.enhance })
         }
@@ -244,6 +248,7 @@ export function SessionPane({
           fontSize={settings.fontSize}
           scrollback={settings.maxLines}
           enhance={settings.enhance}
+          timestamps={settings.timestamps}
           rules={settings.highlightRules ?? []}
           readOnly={!active || !interactive || !connected}
           autoCopy={settings.autoCopy}

@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import {
   ChevronDown,
   ChevronUp,
+  Clock,
   Eraser,
   Highlighter,
   Keyboard,
@@ -20,6 +21,7 @@ interface ViewToolbarProps {
   query: string
   caseSensitive: boolean
   result: SearchResult
+  timestamps: boolean
   enhance: boolean
   connected: boolean
   readOnly: boolean
@@ -30,6 +32,7 @@ interface ViewToolbarProps {
   onToggleCase: () => void
   onPrev: () => void
   onNext: () => void
+  onToggleTimestamps: () => void
   onToggleEnhance: () => void
   onToggleConnection: () => void
   onToggleLocalEcho: () => void
@@ -157,8 +160,23 @@ export function ViewToolbar(props: ViewToolbarProps) {
 
       <button
         type="button"
+        onClick={props.onToggleTimestamps}
+        title="每行左侧独立显示接收时间，不受设备输出影响；全屏程序运行时自动隐藏"
+        className={cx(
+          'flex h-7 items-center gap-1.5 rounded-md px-2 text-[11px] transition-colors',
+          props.timestamps
+            ? 'bg-emerald-500/10 text-emerald-300'
+            : 'text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200',
+        )}
+      >
+        <Clock size={13} />
+        时间戳
+      </button>
+
+      <button
+        type="button"
         onClick={props.onToggleEnhance}
-        title="行首时间戳 + 规则高亮；全屏程序运行时会自动暂停"
+        title="按高亮规则给日志文本着色；全屏程序运行时自动暂停"
         className={cx(
           'flex h-7 items-center gap-1.5 rounded-md px-2 text-[11px] transition-colors',
           props.enhance
@@ -167,7 +185,7 @@ export function ViewToolbar(props: ViewToolbarProps) {
         )}
       >
         <Highlighter size={13} />
-        时间戳 / 高亮
+        高亮
       </button>
 
       <button

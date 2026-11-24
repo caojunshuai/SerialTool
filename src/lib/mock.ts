@@ -51,6 +51,7 @@ function seed(): Db {
       saveSession: true,
       localEcho: false,
       fontSize: 13,
+      timestamps: true,
       enhance: true,
       lastProfileId: 'p-demo',
       highlightRules: null,

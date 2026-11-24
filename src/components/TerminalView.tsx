@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
-import { Terminal } from '@xterm/xterm'
+import { Terminal, type IMarker } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
 
@@ -41,6 +41,7 @@ interface TerminalViewProps {
   fontSize: number
   scrollback: number
   enhance: boolean
+  timestamps: boolean
   rules: HighlightRule[]
   readOnly: boolean
   autoCopy: boolean
@@ -49,15 +50,23 @@ interface TerminalViewProps {
   onSearchResults: (result: SearchResult) => void
 }
 
+const FONT_FAMILY =
+  '"Cascadia Mono", "JetBrains Mono", Consolas, "Microsoft YaHei", monospace'
+
 const ALT_ON = /\x1b\[\?(?:1049|1047|47)h/
 const ALT_OFF = /\x1b\[\?(?:1049|1047|47)l/
 /** 光标定位 / 清屏：说明对端是屏幕程序（例如不走 alt screen 的 top） */
 const SCREEN_SEQ = /\x1b\[[0-9;]*[HfJ]/
-/** 屏幕程序退出后回到 shell 提示符，恢复时间戳/高亮 */
+/** 屏幕程序退出后回到 shell 提示符，恢复高亮与时间戳 */
 const PROMPT_TAIL =
   /(?:^|[\r\n])[^\r\n]{0,80}(?:[#$>]\s?|login:\s*|Password:\s*)$/
 const SCREEN_IDLE_MS = 8000
 const MAX_SCROLLBACK = 50_000
+
+/** 时间戳列：HH:MM:SS.mmm */
+const STAMP_CHARS = 12
+const STAMP_GAP = 10
+const STAMP_COLOR = '#8b9db4'
 
 const SEARCH_DECORATIONS = {
   matchBackground: '#4a3c00',
@@ -68,9 +77,24 @@ const SEARCH_DECORATIONS = {
   activeMatchColorOverviewRuler: '#fbbf24',
 }
 
+interface LineStamp {
+  marker: IMarker
+  text: string
+}
+
+function stampText(date = new Date()): string {
+  const pad = (value: number, width = 2) => String(value).padStart(width, '0')
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(
+    date.getSeconds(),
+  )}.${pad(date.getMilliseconds(), 3)}`
+}
+
 export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
   function TerminalView(props, ref) {
     const hostRef = useRef<HTMLDivElement>(null)
+    const gutterRef = useRef<HTMLDivElement>(null)
+    const gutterBodyRef = useRef<HTMLDivElement>(null)
+    const gutterCellsRef = useRef<HTMLDivElement[]>([])
     const termRef = useRef<Terminal | null>(null)
     const fitRef = useRef<FitAddon | null>(null)
     const searchRef = useRef<SearchAddon | null>(null)
@@ -79,6 +103,16 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
     const screenRef = useRef(false)
     const lastScreenAtRef = useRef(0)
     const suppressCopyRef = useRef(0)
+
+    /** 每个缓冲区行的接收时间（marker 会跟随滚屏/裁剪自动移动） */
+    const stampsRef = useRef<LineStamp[]>([])
+    /** stampsRef 里已经失效（滚出缓冲区）的前缀长度 */
+    const stampHeadRef = useRef(0)
+    const lastStampLineRef = useRef(-1)
+    const timestampsRef = useRef(props.timestamps)
+    const measureRef = useRef<() => void>(() => {})
+    const paintRef = useRef<() => void>(() => {})
+    const syncRef = useRef<(forceCurrent?: boolean) => void>(() => {})
 
     const enhanceRef = useRef(props.enhance)
     const rulesRef = useRef<CompiledRule[]>([])
@@ -109,6 +143,19 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
       lastScreenAtRef.current = Date.now()
     }, [props.enhance])
     useEffect(() => {
+      timestampsRef.current = props.timestamps
+      const raf = requestAnimationFrame(() => {
+        measureRef.current()
+        try {
+          fitRef.current?.fit()
+        } catch {
+          /* noop */
+        }
+        paintRef.current()
+      })
+      return () => cancelAnimationFrame(raf)
+    }, [props.timestamps])
+    useEffect(() => {
       const term = termRef.current
       if (!term) return
       term.options.disableStdin = props.readOnly
@@ -117,14 +164,16 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
       const term = termRef.current
       if (!term) return
       term.options.fontSize = props.fontSize
-      const host = hostRef.current
-      if (host && host.clientWidth > 0) {
+      const raf = requestAnimationFrame(() => {
+        measureRef.current()
         try {
           fitRef.current?.fit()
         } catch {
           /* noop */
         }
-      }
+        paintRef.current()
+      })
+      return () => cancelAnimationFrame(raf)
     }, [props.fontSize])
     useEffect(() => {
       const term = termRef.current
@@ -135,8 +184,7 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
       const host = hostRef.current
       if (!host) return
       const term = new Terminal({
-        fontFamily:
-          '"Cascadia Mono", "JetBrains Mono", Consolas, "Microsoft YaHei", monospace',
+        fontFamily: FONT_FAMILY,
         fontSize: props.fontSize,
         lineHeight: 1.25,
         cursorBlink: true,
@@ -174,6 +222,10 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
       term.loadAddon(search)
       term.open(host)
       termRef.current = term
+      if (import.meta.env.DEV) {
+        // 开发期调试钩子：可在控制台查看 buffer / 时间戳映射
+        ;(window as unknown as Record<string, unknown>).__serialTerm = term
+      }
       fitRef.current = fit
       searchRef.current = search
       enhancerRef.current.reset()
@@ -187,8 +239,174 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
           /* 容器尚未布局完成 */
         }
       }
-      const raf = requestAnimationFrame(safeFit)
-      const observer = new ResizeObserver(safeFit)
+
+      /* ---------------- 时间戳列 ---------------- */
+
+      const hasStamp = (abs: number): boolean => {
+        const stamps = stampsRef.current
+        for (let i = stamps.length - 1; i >= 0; i -= 1) {
+          const stamp = stamps[i]
+          if (stamp.marker.isDisposed) continue
+          const line = stamp.marker.line
+          if (line < abs) return false
+          if (line === abs) return true
+        }
+        return false
+      }
+
+      const measure = () => {
+        const gutter = gutterRef.current
+        const body = gutterBodyRef.current
+        if (!gutter || !body) return
+        if (!timestampsRef.current) {
+          gutter.style.display = 'none'
+          body.replaceChildren()
+          gutterCellsRef.current = []
+          return
+        }
+        gutter.style.display = 'block'
+        const rowsEl = host.querySelector<HTMLElement>('.xterm-rows')
+        const screenEl = host.querySelector<HTMLElement>('.xterm-screen')
+        if (!rowsEl) return
+        const rowsRect = rowsEl.getBoundingClientRect()
+        const cellW = rowsRect.width / Math.max(1, term.cols)
+        const rowH = rowsRect.height / Math.max(1, term.rows)
+        const screenTop =
+          (screenEl ?? rowsEl).getBoundingClientRect().top -
+          gutter.getBoundingClientRect().top
+        const fontSize = Math.max(
+          9,
+          (term.options.fontSize ?? props.fontSize) - 2,
+        )
+
+        gutter.style.width = `${Math.ceil(cellW * STAMP_CHARS) + STAMP_GAP}px`
+        body.style.top = `${Math.max(0, screenTop)}px`
+        body.style.fontFamily = FONT_FAMILY
+
+        const cells = gutterCellsRef.current
+        if (cells.length !== term.rows) {
+          const fragment = document.createDocumentFragment()
+          const next: HTMLDivElement[] = []
+          for (let index = 0; index < term.rows; index += 1) {
+            const cell = document.createElement('div')
+            cell.style.position = 'absolute'
+            cell.style.left = '0'
+            cell.style.right = '0'
+            cell.style.overflow = 'hidden'
+            cell.style.whiteSpace = 'nowrap'
+            cell.style.textAlign = 'right'
+            cell.style.paddingRight = '6px'
+            cell.style.color = STAMP_COLOR
+            cell.style.userSelect = 'none'
+            fragment.appendChild(cell)
+            next.push(cell)
+          }
+          body.replaceChildren(fragment)
+          gutterCellsRef.current = next
+        }
+        gutterCellsRef.current.forEach((cell, index) => {
+          cell.style.top = `${index * rowH}px`
+          cell.style.height = `${rowH}px`
+          cell.style.lineHeight = `${rowH}px`
+          cell.style.fontSize = `${fontSize}px`
+        })
+      }
+
+      const paint = () => {
+        const body = gutterBodyRef.current
+        const cells = gutterCellsRef.current
+        if (!body) return
+        const buffer = term.buffer.active
+        const visible =
+          timestampsRef.current && buffer.type === 'normal' && !screenRef.current
+        if (!visible) {
+          body.style.visibility = 'hidden'
+          return
+        }
+        body.style.visibility = 'visible'
+
+        const stamps = stampsRef.current
+        let head = stampHeadRef.current
+        while (head < stamps.length && stamps[head].marker.isDisposed) head += 1
+        if (head > 512) {
+          stamps.splice(0, head)
+          head = 0
+        }
+        stampHeadRef.current = head
+
+        const viewportY = buffer.viewportY
+        let lo = head
+        let hi = stamps.length
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1
+          if (stamps[mid].marker.line < viewportY) lo = mid + 1
+          else hi = mid
+        }
+        let cursor = lo
+        const rows = Math.min(cells.length, term.rows)
+        for (let y = 0; y < rows; y += 1) {
+          const abs = viewportY + y
+          while (cursor < stamps.length && stamps[cursor].marker.line < abs) {
+            cursor += 1
+          }
+          const text =
+            cursor < stamps.length && stamps[cursor].marker.line === abs
+              ? stamps[cursor].text
+              : ''
+          const cell = cells[y]
+          if (cell.textContent !== text) cell.textContent = text
+        }
+      }
+
+      const syncStamps = (forceCurrent = false) => {
+        const buffer = term.buffer.active
+        if (buffer.type !== 'normal' || screenRef.current) return
+        const current = buffer.baseY + buffer.cursorY
+        let from = forceCurrent
+          ? current
+          : Math.max(lastStampLineRef.current + 1, 0)
+        if (from > current) from = current
+        // 只有真正落过内容的行才推进游标：以 \r\n 结尾的块会把光标停在一个
+        // 空行上，下一块的内容可能就写在这行，不能被跳过
+        let last = from - 1
+        const stamps = stampsRef.current
+        for (let abs = from; abs <= current; abs += 1) {
+          const line = buffer.getLine(abs)
+          if (!line || line.isWrapped) continue
+          if (!line.translateToString(true).trim()) continue
+          last = abs
+          if (hasStamp(abs)) continue
+          const marker = term.registerMarker(abs - current)
+          if (!marker) continue
+          stamps.push({ marker, text: stampText() })
+        }
+        lastStampLineRef.current = last
+        paint()
+      }
+
+      measureRef.current = measure
+      paintRef.current = paint
+      syncRef.current = syncStamps
+
+      const renderSub = term.onRender(() => paint())
+      const scrollSub = term.onScroll(() => paint())
+      const resizeSub = term.onResize(() => {
+        requestAnimationFrame(() => {
+          measure()
+          paint()
+        })
+      })
+
+      const safeFitWithMeasure = () => {
+        measure()
+        safeFit()
+      }
+      const raf = requestAnimationFrame(() => {
+        measure()
+        safeFit()
+        paint()
+      })
+      const observer = new ResizeObserver(safeFitWithMeasure)
       observer.observe(host)
 
       const dataSub = term.onData((data) => {
@@ -223,52 +441,61 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
         dataSub.dispose()
         resultsSub.dispose()
         selectionSub.dispose()
+        renderSub.dispose()
+        scrollSub.dispose()
+        resizeSub.dispose()
         observer.disconnect()
+        stampsRef.current = []
+        stampHeadRef.current = 0
+        gutterCellsRef.current = []
         term.dispose()
         termRef.current = null
         fitRef.current = null
         searchRef.current = null
+        measureRef.current = () => {}
+        paintRef.current = () => {}
+        syncRef.current = () => {}
       }
     }, [])
 
     useImperativeHandle(
       ref,
       () => {
-        const emit = (text: string) => {
-          const term = termRef.current
-          if (!term || !text) return
+        const renderText = (text: string) => {
+          if (!text) return ''
           if (enhanceRef.current && !altRef.current && !screenRef.current) {
-            term.write(
-              enhancerRef.current.push(text, rulesRef.current, true),
-            )
-          } else {
-            term.write(text)
+            return enhancerRef.current.push(text, rulesRef.current)
           }
+          return text
         }
 
-        const writeStream = (text: string) => {
+        const writeStream = (text: string, onDone?: () => void) => {
           const term = termRef.current
-          if (!term || !text) return
+          if (!term || !text) {
+            onDone?.()
+            return
+          }
           let rest = text
+          let out = ''
           let guard = 0
           while (rest && guard++ < 200) {
             // 已在 alt screen：原样透传，直到看到退出序列
             if (altRef.current) {
               const off = ALT_OFF.exec(rest)
               if (!off) {
-                term.write(rest)
-                return
+                out += rest
+                break
               }
-              term.write(rest.slice(0, off.index + off[0].length))
+              out += rest.slice(0, off.index + off[0].length)
               altRef.current = false
               enhancerRef.current.reset()
               rest = rest.slice(off.index + off[0].length)
               continue
             }
-            // 屏幕程序（如 top）模式：原样透传，避免时间戳挤歪列宽
+            // 屏幕程序（如 top）模式：原样透传
             if (screenRef.current) {
-              term.write(rest)
-              return
+              out += rest
+              break
             }
 
             const altOn = ALT_ON.exec(rest)
@@ -286,11 +513,10 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
               kind = 'screen'
             }
             if (!kind) {
-              emit(rest)
-              return
+              out += renderText(rest)
+              break
             }
-            emit(rest.slice(0, index))
-            term.write(sequence)
+            out += renderText(rest.slice(0, index)) + sequence
             enhancerRef.current.reset()
             if (kind === 'alt') {
               altRef.current = true
@@ -300,6 +526,8 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
             }
             rest = rest.slice(index + sequence.length)
           }
+          if (out) term.write(out, onDone)
+          else onDone?.()
         }
 
         return {
@@ -314,29 +542,35 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
               if (SCREEN_SEQ.test(text)) lastScreenAtRef.current = Date.now()
               const plain = stripAnsi(text)
               const backToPrompt = plain ? PROMPT_TAIL.test(plain) : false
-              const idle = Date.now() - lastScreenAtRef.current > SCREEN_IDLE_MS
+              const idle =
+                Date.now() - lastScreenAtRef.current > SCREEN_IDLE_MS
               if (backToPrompt || idle) {
                 screenRef.current = false
-                // 回到提示符时后续输入还在同一行，不要补时间戳
-                enhancerRef.current.reset(!backToPrompt)
+                enhancerRef.current.reset()
               }
-              term.write(text)
+              // 退出屏幕程序后当前行要补时间戳
+              term.write(text, () => syncRef.current(true))
               return
             }
 
-            writeStream(text)
+            writeStream(text, () => syncRef.current())
           },
           writeLocal(text: string) {
             const term = termRef.current
             if (!term) return
             const prefix = term.buffer.active.cursorX > 0 ? '\r\n' : ''
-            writeStream(prefix + text + '\r\n')
+            writeStream(prefix + text + '\r\n', () => syncRef.current())
           },
           clear() {
+            for (const stamp of stampsRef.current) stamp.marker.dispose()
+            stampsRef.current = []
+            stampHeadRef.current = 0
+            lastStampLineRef.current = -1
             enhancerRef.current.reset()
             altRef.current = false
             screenRef.current = false
             termRef.current?.reset()
+            paintRef.current()
           },
           resetStream() {
             enhancerRef.current.reset()
@@ -388,8 +622,15 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
     )
 
     return (
-      <div className="h-full w-full overflow-hidden bg-[#080c14] px-1 pt-1">
-        <div ref={hostRef} className="h-full w-full" />
+      <div className="flex h-full w-full overflow-hidden bg-[#080c14] px-1 pt-1">
+        <div
+          ref={gutterRef}
+          aria-hidden
+          className="relative h-full shrink-0 select-none overflow-hidden"
+        >
+          <div ref={gutterBodyRef} className="absolute left-0 right-0 top-0" />
+        </div>
+        <div ref={hostRef} className="h-full min-w-0 flex-1" />
       </div>
     )
   },

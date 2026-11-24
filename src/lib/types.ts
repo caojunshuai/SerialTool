@@ -53,7 +53,9 @@ export interface Settings {
   saveSession: boolean
   localEcho: boolean
   fontSize: number
-  /** 行首时间戳 + 规则高亮；全屏 TUI 运行时自动暂停 */
+  /** 独立时间戳列：每行左侧显示接收时间；全屏 TUI 运行时自动隐藏 */
+  timestamps: boolean
+  /** 按规则给日志文本着色；全屏 TUI 运行时自动暂停 */
   enhance: boolean
   lastProfileId?: string | null
   highlightRules?: HighlightRule[] | null

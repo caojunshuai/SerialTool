@@ -1,15 +1,14 @@
 import type { HighlightRule } from './types'
 
 /**
- * 串口日志增强层
+ * 串口日志增强层：按正则给可见文本染色。
  *
- * xterm 本身不会给每行加时间戳，也没有"按正则给可见文本染色"的能力，
- * 所以在写入终端前对字节流做一次 ANSI 感知的改写：
- *  - 行首注入灰色时间戳
- *  - 只对普通文本片段套用高亮规则（绝不碰转义序列，避免破坏设备自带的颜色）
+ * 只对普通文本片段套用高亮规则，绝不碰转义序列，避免破坏设备自带的颜色。
+ * 时间戳不在这里处理 —— 它必须是独立通道（见 TerminalView 的左侧时间戳列），
+ * 否则会被设备的 \r、光标定位和整行重绘覆盖掉。
  *
- * 全屏 TUI（vi/top/htop）会切换 alt screen，此时必须原样透传，
- * 否则注入的字符会画到程序界面上。这个判断在 TerminalView 里做。
+ * 全屏 TUI（vi/top/htop）会切换 alt screen 或移动光标，此时必须原样透传，
+ * 否则注入的转义字符会画到程序界面上。这个判断在 TerminalView 里做。
  */
 
 export interface CompiledRule {
@@ -20,7 +19,6 @@ export interface CompiledRule {
 
 const MAX_HIGHLIGHT_LINE = 2000
 const MAX_SPANS = 200
-const TIMESTAMP_COLOR = '\x1b[38;2;113;113;122m'
 const FG_DEFAULT = '\x1b[39m'
 
 export function compileRules(rules: HighlightRule[]): CompiledRule[] {
@@ -58,13 +56,6 @@ function hexToRgb(hex: string): [number, number, number] | null {
     parseInt(value.slice(2, 4), 16),
     parseInt(value.slice(4, 6), 16),
   ]
-}
-
-export function timestampPrefix(date = new Date()): string {
-  const pad = (value: number, width = 2) => String(value).padStart(width, '0')
-  return `${TIMESTAMP_COLOR}[${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(
-    date.getSeconds(),
-  )}.${pad(date.getMilliseconds(), 3)}]${FG_DEFAULT} `
 }
 
 interface Segment {
@@ -189,40 +180,31 @@ export function findIncompleteEscape(text: string): number {
   return rest.length >= 2 ? -1 : escape
 }
 
-function renderLine(
-  line: string,
-  rules: CompiledRule[],
-  stamp: string | null,
-): string {
+function renderLine(line: string, rules: CompiledRule[]): string {
   const segments = splitAnsi(line)
-  let hasText = false
   let out = ''
   for (const segment of segments) {
     if (segment.escape) {
       out += segment.text
       continue
     }
-    if (segment.text.trim()) hasText = true
     out += highlightText(segment.text, rules)
   }
-  return hasText && stamp ? stamp + out : out
+  return out
 }
 
 /**
- * 行缓冲 + 时间戳/染色注入。
- * 半行会立即输出（否则 shell 提示符要等到换行才出现），因此跨 chunk 的
- * 正则匹配可能被截断，属于可接受损失。
+ * ANSI 感知的染色。按行切分只是为了限制单行正则的匹配范围，
+ * 半行也会立即输出（否则 shell 提示符要等到换行才出现）。
  */
 export class LogEnhancer {
-  private atLineStart = true
   private pendingEscape = ''
 
-  reset(atLineStart = true) {
-    this.atLineStart = atLineStart
+  reset() {
     this.pendingEscape = ''
   }
 
-  push(text: string, rules: CompiledRule[], timestamps: boolean): string {
+  push(text: string, rules: CompiledRule[]): string {
     if (!text) return ''
     let buffer = this.pendingEscape + text
     this.pendingEscape = ''
@@ -237,16 +219,11 @@ export class LogEnhancer {
     while (true) {
       const newline = buffer.indexOf('\n')
       if (newline < 0) break
-      const line = buffer.slice(0, newline + 1)
+      out += renderLine(buffer.slice(0, newline + 1), rules)
       buffer = buffer.slice(newline + 1)
-      const stamp = timestamps && this.atLineStart ? timestampPrefix() : null
-      out += renderLine(line, rules, stamp)
-      this.atLineStart = true
     }
     if (buffer.length > 0) {
-      const stamp = timestamps && this.atLineStart ? timestampPrefix() : null
-      out += renderLine(buffer, rules, stamp)
-      this.atLineStart = false
+      out += renderLine(buffer, rules)
     }
     return out
   }

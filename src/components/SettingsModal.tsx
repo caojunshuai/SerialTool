@@ -73,10 +73,16 @@ export function SettingsModal({
       <Section title="显示与交互">
         <div className="grid grid-cols-2 gap-x-6">
           <Toggle
+            checked={settings.timestamps}
+            onChange={(value) => updateSettings({ timestamps: value })}
+            label="左侧时间戳列"
+            description="接收时间独立渲染在每行左侧，不受设备 \r、整行重绘和全屏程序影响"
+          />
+          <Toggle
             checked={settings.enhance}
             onChange={(value) => updateSettings({ enhance: value })}
-            label="时间戳 + 规则高亮"
-            description="行首注入时间戳并按规则着色；vi/top 等全屏程序运行时自动暂停"
+            label="日志规则高亮"
+            description="按规则给日志文本着色；vi/top 等全屏程序运行时自动暂停"
           />
           <Toggle
             checked={settings.autoCopy}
