@@ -98,6 +98,12 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
     const termRef = useRef<Terminal | null>(null)
     const fitRef = useRef<FitAddon | null>(null)
     const searchRef = useRef<SearchAddon | null>(null)
+    /** 搜索插件的"当前匹配"锚点；不落到终端选区上，避免残留方块和误触发复制 */
+    const searchAnchorRef = useRef<{
+      column: number
+      row: number
+      length: number
+    } | null>(null)
     const enhancerRef = useRef<LogEnhancer>(new LogEnhancer())
     const altRef = useRef(false)
     const screenRef = useRef(false)
@@ -224,6 +230,27 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
       const search = new SearchAddon()
       term.loadAddon(search)
       term.open(host)
+      // 搜索插件用「终端选区」表示当前匹配：输出滚动时选区块会残留在屏幕上，
+      // 还会触发选中自动复制。这里拦下程序化选中，只记录锚点供增量导航，
+      // 当前匹配的高亮完全交给 decoration。
+      searchAnchorRef.current = null
+      term.select = (column: number, row: number, length: number) => {
+        searchAnchorRef.current =
+          length > 0 ? { column, row, length } : null
+      }
+      term.getSelectionPosition = () => {
+        const anchor = searchAnchorRef.current
+        if (!anchor) return undefined
+        const total = anchor.column + anchor.length
+        return {
+          start: { x: anchor.column, y: anchor.row },
+          // 多行匹配时按列宽折行折算
+          end: {
+            x: total % term.cols,
+            y: anchor.row + Math.floor(total / term.cols),
+          },
+        }
+      }
       termRef.current = term
       if (import.meta.env.DEV) {
         // 开发期调试钩子：可在控制台查看 buffer / 时间戳映射
@@ -626,6 +653,7 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
             lastStampLineRef.current = -1
             altStampsRef.current = []
             altActiveRef.current = false
+            searchAnchorRef.current = null
             enhancerRef.current.reset()
             altRef.current = false
             screenRef.current = false
@@ -674,6 +702,7 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
           },
           clearSearch() {
             suppressCopyRef.current = Date.now() + 200
+            searchAnchorRef.current = null
             searchRef.current?.clearDecorations()
           },
         }
