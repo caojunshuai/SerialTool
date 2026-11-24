@@ -226,7 +226,9 @@ export class LogEnhancer {
 
   push(text: string, rules: CompiledRule[]): string {
     if (!text) return ''
-    let buffer = this.pendingEscape + this.tail + text
+    // 顺序必须是：行尾文本 → 未完成的转义序列 → 新数据
+    // （转义序列是在行尾之后才出现的，拼反会把 SGR 参数漏成可见字符）
+    let buffer = this.tail + this.pendingEscape + text
     this.pendingEscape = ''
     this.tail = ''
 
