@@ -18,6 +18,8 @@ import { cx, IconButton } from './ui'
 
 interface ViewToolbarProps {
   searchOpen: boolean
+  /** 自增触发重新聚焦：Ctrl+F 时搜索框可能已打开但失焦 */
+  searchFocus: number
   query: string
   caseSensitive: boolean
   result: SearchResult
@@ -43,8 +45,13 @@ export function ViewToolbar(props: ViewToolbarProps) {
   const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
-    if (props.searchOpen) inputRef.current?.focus()
-  }, [props.searchOpen])
+    if (!props.searchOpen) return
+    const input = inputRef.current
+    if (!input) return
+    input.focus()
+    // 再次 Ctrl+F 时全选，直接输入即可替换旧关键字
+    input.select()
+  }, [props.searchOpen, props.searchFocus])
 
   const position =
     props.result.index >= 0 ? props.result.index + 1 : props.result.count > 0 ? '—' : '0'

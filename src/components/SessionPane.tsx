@@ -44,6 +44,8 @@ export function SessionPane({
   }, [session.connected])
 
   const [searchOpen, setSearchOpen] = useState(false)
+  /** 每次 Ctrl+F 自增：搜索框已打开但失焦时也能重新聚焦 */
+  const [searchFocus, setSearchFocus] = useState(0)
   const [query, setQuery] = useState('')
   const [caseSensitive, setCaseSensitive] = useState(false)
   const [searchResult, setSearchResult] = useState<SearchResult>({
@@ -161,6 +163,7 @@ export function SessionPane({
         event.preventDefault()
         event.stopPropagation()
         setSearchOpen(true)
+        setSearchFocus((value) => value + 1)
         return
       }
       if (
@@ -215,6 +218,7 @@ export function SessionPane({
     <div className="flex h-full min-h-0 flex-col">
       <ViewToolbar
         searchOpen={searchOpen}
+        searchFocus={searchFocus}
         query={query}
         caseSensitive={caseSensitive}
         result={searchResult}
