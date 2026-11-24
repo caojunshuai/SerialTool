@@ -1,5 +1,4 @@
 import {
-  ExternalLink,
   Loader2,
   Pencil,
   Plus,
@@ -7,12 +6,10 @@ import {
   Settings,
   Square,
   Trash2,
-  X,
   Zap,
 } from 'lucide-react'
 
 import { appendLabel } from '../lib/format'
-import { invoke } from '../lib/ipc'
 import { useStore } from '../lib/store'
 import type { Macro, Parity, Profile, SessionMeta } from '../lib/types'
 import { Badge, cx, IconButton } from './ui'
@@ -147,64 +144,6 @@ function statusDot(session: SessionMeta | undefined, connecting: boolean) {
   return null
 }
 
-function SessionCard({
-  session,
-  active,
-}: {
-  session: SessionMeta
-  active: boolean
-}) {
-  const setActiveSession = useStore((s) => s.setActiveSession)
-  const closeSession = useStore((s) => s.closeSession)
-  const notify = useStore((s) => s.notify)
-
-  return (
-    <div
-      onClick={() => setActiveSession(session.id)}
-      className={cx(
-        'group relative mb-1 cursor-pointer rounded-lg border px-2.5 py-2 transition-colors',
-        active
-          ? 'border-sky-400/30 bg-sky-400/[0.07]'
-          : 'border-transparent hover:border-white/10 hover:bg-white/[0.04]',
-      )}
-    >
-      <div className="flex items-center gap-1.5 pr-14">
-        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
-        <span className="truncate text-xs font-medium text-zinc-200">
-          {session.profileName}
-        </span>
-      </div>
-      <div className="mt-0.5 truncate font-mono text-[10px] text-zinc-500">
-        {session.portName} @ {session.baudRate}
-      </div>
-      <div className="absolute right-1 top-1.5 hidden items-center gap-0.5 group-hover:flex">
-        <IconButton
-          title="在新窗口打开"
-          onClick={(event) => {
-            event.stopPropagation()
-            invoke('open_session_window', { sessionId: session.id }).catch(
-              (err) => notify('error', String(err)),
-            )
-          }}
-          className="h-6 w-6"
-        >
-          <ExternalLink size={12} />
-        </IconButton>
-        <IconButton
-          title="关闭会话"
-          onClick={(event) => {
-            event.stopPropagation()
-            void closeSession(session.id)
-          }}
-          className="h-6 w-6 hover:text-red-300"
-        >
-          <X size={12} />
-        </IconButton>
-      </div>
-    </div>
-  )
-}
-
 function MacroCard({ macro, onEdit }: { macro: Macro; onEdit: () => void }) {
   const sendMacro = useStore((s) => s.sendMacro)
   const deleteMacro = useStore((s) => s.deleteMacro)
@@ -291,8 +230,6 @@ export function Sidebar({
 }) {
   const profiles = useStore((s) => s.profiles)
   const macros = useStore((s) => s.macros)
-  const sessions = useStore((s) => s.sessions)
-  const activeSessionId = useStore((s) => s.activeSessionId)
 
   return (
     <aside className="flex w-[290px] shrink-0 flex-col border-r border-white/10 bg-[#090d15]">
@@ -315,7 +252,7 @@ export function Sidebar({
         count={profiles.length}
         onAdd={() => onEditProfile(null)}
       />
-      <div className="min-h-0 flex-[1.3] overflow-y-auto px-2">
+      <div className="min-h-0 flex-1 overflow-y-auto px-2">
         {profiles.length === 0 ? (
           <div className="px-2 py-5 text-center text-[11px] leading-relaxed text-zinc-600">
             还没有连接配置
@@ -328,25 +265,6 @@ export function Sidebar({
               key={profile.id}
               profile={profile}
               onEdit={() => onEditProfile(profile)}
-            />
-          ))
-        )}
-      </div>
-
-      <SectionHeader title="已打开" count={sessions.length} />
-      <div className="min-h-0 flex-1 overflow-y-auto px-2">
-        {sessions.length === 0 ? (
-          <div className="px-2 py-4 text-center text-[11px] leading-relaxed text-zinc-600">
-            暂无打开的连接
-            <br />
-            <span className="text-zinc-700">点击上方配置即可连接</span>
-          </div>
-        ) : (
-          sessions.map((session) => (
-            <SessionCard
-              key={session.id}
-              session={session}
-              active={session.id === activeSessionId}
             />
           ))
         )}
@@ -377,7 +295,7 @@ export function Sidebar({
       </div>
 
       <div className="shrink-0 border-t border-white/10 px-3 py-2 text-[10px] leading-relaxed text-zinc-600">
-        可同时打开多个会话 · 悬停会话可弹出独立窗口
+        点击配置打开会话 · 会话在顶部标签切换（Ctrl+Tab）
       </div>
     </aside>
   )

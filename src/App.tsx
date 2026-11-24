@@ -4,6 +4,7 @@ import { Plus } from 'lucide-react'
 import { MacroModal } from './components/MacroModal'
 import { ProfileModal } from './components/ProfileModal'
 import { SessionPane } from './components/SessionPane'
+import { SessionTabs } from './components/SessionTabs'
 import { SettingsModal } from './components/SettingsModal'
 import { Sidebar } from './components/Sidebar'
 import { StatusBar } from './components/StatusBar'
@@ -56,6 +57,28 @@ export default function App() {
     return () => clearInterval(timer)
   }, [loopingId, macros, activeSessionId, sendMacro, setLooping])
 
+  // Ctrl+Tab / Ctrl+Shift+Tab 切换会话标签
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!event.ctrlKey || event.key !== 'Tab') return
+      event.preventDefault()
+      event.stopPropagation()
+      const state = useStore.getState()
+      if (state.sessions.length < 2) return
+      const index = state.sessions.findIndex(
+        (item) => item.id === state.activeSessionId,
+      )
+      const step = event.shiftKey ? -1 : 1
+      const next =
+        state.sessions[
+          (index + step + state.sessions.length) % state.sessions.length
+        ]
+      if (next) state.setActiveSession(next.id)
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [])
+
   if (!ready) {
     return (
       <div className="grid h-full place-items-center bg-[#070a11] text-xs text-zinc-500">
@@ -75,47 +98,54 @@ export default function App() {
           onEditMacro={(macro) => setMacroModal({ open: true, macro })}
         />
 
-        <main className="relative min-w-0 flex-1">
-          {sessions.length === 0 ? (
-            <div className="grid h-full place-items-center px-6">
-              <div className="max-w-[320px] text-center">
-                <div className="text-sm font-medium text-zinc-300">
-                  还没有打开的连接
+        <main className="flex min-w-0 flex-1 flex-col">
+          <SessionTabs
+            onNewProfile={() =>
+              setProfileModal({ open: true, profile: null })
+            }
+          />
+          <div className="relative min-h-0 flex-1">
+            {sessions.length === 0 ? (
+              <div className="grid h-full place-items-center px-6">
+                <div className="max-w-[320px] text-center">
+                  <div className="text-sm font-medium text-zinc-300">
+                    还没有打开的连接
+                  </div>
+                  <div className="mt-1.5 text-[11px] leading-relaxed text-zinc-600">
+                    从左侧「连接配置」点击一个串口开始，
+                    <br />
+                    打开的会话会出现在顶部标签栏。
+                  </div>
+                  <Button
+                    variant="primary"
+                    className="mt-4"
+                    onClick={() =>
+                      setProfileModal({ open: true, profile: null })
+                    }
+                  >
+                    <Plus size={13} />
+                    新建连接配置
+                  </Button>
                 </div>
-                <div className="mt-1.5 text-[11px] leading-relaxed text-zinc-600">
-                  从左侧「连接配置」点击一个串口开始，
-                  <br />
-                  可以同时打开多个连接并在左侧切换。
-                </div>
-                <Button
-                  variant="primary"
-                  className="mt-4"
-                  onClick={() =>
-                    setProfileModal({ open: true, profile: null })
+              </div>
+            ) : (
+              sessions.map((session) => (
+                <div
+                  key={session.id}
+                  className={
+                    session.id === activeSessionId
+                      ? 'absolute inset-0'
+                      : 'hidden'
                   }
                 >
-                  <Plus size={13} />
-                  新建连接配置
-                </Button>
-              </div>
-            </div>
-          ) : (
-            sessions.map((session) => (
-              <div
-                key={session.id}
-                className={
-                  session.id === activeSessionId
-                    ? 'absolute inset-0'
-                    : 'hidden'
-                }
-              >
-                <SessionPane
-                  session={session}
-                  active={session.id === activeSessionId}
-                />
-              </div>
-            ))
-          )}
+                  <SessionPane
+                    session={session}
+                    active={session.id === activeSessionId}
+                  />
+                </div>
+              ))
+            )}
+          </div>
         </main>
       </div>
 
