@@ -245,16 +245,34 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
 
       /* ---------------- 时间戳列 ---------------- */
 
+      /** 按行号二分：返回第一个 line >= abs 的下标（stamps 始终按行有序） */
+      const findStamp = (abs: number): number => {
+        const stamps = stampsRef.current
+        let lo = stampHeadRef.current
+        let hi = stamps.length
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1
+          if (stamps[mid].marker.line < abs) lo = mid + 1
+          else hi = mid
+        }
+        return lo
+      }
+
       const hasStamp = (abs: number): boolean => {
         const stamps = stampsRef.current
-        for (let i = stamps.length - 1; i >= 0; i -= 1) {
-          const stamp = stamps[i]
-          if (stamp.marker.isDisposed) continue
-          const line = stamp.marker.line
-          if (line < abs) return false
-          if (line === abs) return true
+        const index = findStamp(abs)
+        return index < stamps.length && stamps[index].marker.line === abs
+      }
+
+      /** 屏幕程序会重绘上面的行，必须按行号插入，保持 stamps 有序 */
+      const insertStamp = (stamp: LineStamp) => {
+        const stamps = stampsRef.current
+        const line = stamp.marker.line
+        if (stamps.length === 0 || stamps[stamps.length - 1].marker.line < line) {
+          stamps.push(stamp)
+          return
         }
-        return false
+        stamps.splice(findStamp(line), 0, stamp)
       }
 
       const measure = () => {
@@ -348,14 +366,7 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
         stampHeadRef.current = head
 
         const viewportY = buffer.viewportY
-        let lo = head
-        let hi = stamps.length
-        while (lo < hi) {
-          const mid = (lo + hi) >> 1
-          if (stamps[mid].marker.line < viewportY) lo = mid + 1
-          else hi = mid
-        }
-        let cursor = lo
+        let cursor = findStamp(viewportY)
         for (let y = 0; y < rows; y += 1) {
           const abs = viewportY + y
           while (cursor < stamps.length && stamps[cursor].marker.line < abs) {
@@ -372,6 +383,7 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
       const syncStamps = () => {
         const buffer = term.buffer.active
         const rows = term.rows
+        const now = stampText()
 
         // 全屏程序（top / vi）用 alt screen，同样要显示时间戳
         if (buffer.type === 'alternate') {
@@ -388,7 +400,7 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
             const line = buffer.getLine(base + y)
             if (!line || line.isWrapped) continue
             if (!line.translateToString(true).trim()) continue
-            texts[y] = stampText()
+            texts[y] = now
           }
           paint()
           return
@@ -400,32 +412,33 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
         }
 
         const current = buffer.baseY + buffer.cursorY
-        let from = Math.max(lastStampLineRef.current + 1, 0)
-        let to = current
-        if (screenRef.current) {
-          // 不走 alt screen 的屏幕程序光标会乱跳（ED2 + 光标归位），
-          // 至少覆盖整个可见屏幕，避免首屏上半部分漏掉时间戳
-          const screenTop = buffer.viewportY
-          const screenBottom = screenTop + rows - 1
-          from = Math.max(Math.min(from, screenTop), 0)
-          to = Math.max(current, screenBottom)
+        // 返回 true 表示这一行确实有内容（用于推进 last）
+        const ensure = (abs: number): boolean => {
+          const line = buffer.getLine(abs)
+          if (!line || line.isWrapped) return false
+          if (!line.translateToString(true).trim()) return false
+          if (hasStamp(abs)) return true
+          const marker = term.registerMarker(abs - current)
+          if (marker) insertStamp({ marker, text: now })
+          return true
         }
-        if (from > to) from = to
+
+        // 1) 上次之后的新行：一次吐出很多行时，前面的可能已经滚出屏幕
+        let last = lastStampLineRef.current
+        let from = Math.max(last + 1, 0)
+        if (from > current) from = current
+        for (let abs = from; abs <= current; abs += 1) {
+          if (ensure(abs) && abs > last) last = abs
+        }
         // 只有真正落过内容的行才推进游标：以 \r\n 结尾的块会把光标停在一个
         // 空行上，下一块的内容可能就写在这行，不能被跳过
-        let last = lastStampLineRef.current
-        const stamps = stampsRef.current
-        for (let abs = from; abs <= to; abs += 1) {
-          const line = buffer.getLine(abs)
-          if (!line || line.isWrapped) continue
-          if (!line.translateToString(true).trim()) continue
-          if (abs > last) last = abs
-          if (hasStamp(abs)) continue
-          const marker = term.registerMarker(abs - current)
-          if (!marker) continue
-          stamps.push({ marker, text: stampText() })
-        }
         lastStampLineRef.current = last
+
+        // 2) 可见屏幕兜底：分块边界、光标跳转、屏幕程序重绘都不会漏戳
+        const viewTop = buffer.viewportY
+        const viewBottom = viewTop + rows - 1
+        for (let abs = viewTop; abs <= viewBottom; abs += 1) ensure(abs)
+
         paint()
       }
 
