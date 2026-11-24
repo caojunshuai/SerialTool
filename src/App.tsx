@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Plus } from 'lucide-react'
+import { Plus, Terminal } from 'lucide-react'
 
 import { MacroModal } from './components/MacroModal'
 import { ProfileModal } from './components/ProfileModal'
@@ -9,7 +9,7 @@ import { SettingsModal } from './components/SettingsModal'
 import { Sidebar } from './components/Sidebar'
 import { StatusBar } from './components/StatusBar'
 import { Toast } from './components/Toast'
-import { Button } from './components/ui'
+import { Button, EmptyHint } from './components/ui'
 import { useStore } from './lib/store'
 import type { Macro, Profile } from './lib/types'
 
@@ -107,26 +107,29 @@ export default function App() {
           <div className="relative min-h-0 flex-1">
             {sessions.length === 0 ? (
               <div className="grid h-full place-items-center px-6">
-                <div className="max-w-[320px] text-center">
-                  <div className="text-sm font-medium text-zinc-300">
-                    还没有打开的连接
-                  </div>
-                  <div className="mt-1.5 text-[11px] leading-relaxed text-zinc-600">
-                    从左侧「连接配置」点击一个串口开始，
-                    <br />
-                    打开的会话会出现在顶部标签栏。
-                  </div>
-                  <Button
-                    variant="primary"
-                    className="mt-4"
-                    onClick={() =>
-                      setProfileModal({ open: true, profile: null })
-                    }
-                  >
-                    <Plus size={13} />
-                    新建连接配置
-                  </Button>
-                </div>
+                <EmptyHint
+                  className="w-full max-w-[420px]"
+                  icon={<Terminal size={22} />}
+                  title="还没有打开的连接"
+                  description={
+                    <>
+                      从左侧「连接配置」点击一个串口开始，
+                      <br />
+                      打开的会话会出现在顶部标签栏。
+                    </>
+                  }
+                  action={
+                    <Button
+                      variant="primary"
+                      onClick={() =>
+                        setProfileModal({ open: true, profile: null })
+                      }
+                    >
+                      <Plus size={13} />
+                      新建连接配置
+                    </Button>
+                  }
+                />
               </div>
             ) : (
               sessions.map((session) => (

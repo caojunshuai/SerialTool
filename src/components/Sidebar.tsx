@@ -1,6 +1,7 @@
 import {
   Loader2,
   Pencil,
+  Plug,
   Plus,
   Repeat,
   Settings,
@@ -12,7 +13,7 @@ import {
 import { appendLabel } from '../lib/format'
 import { useStore } from '../lib/store'
 import type { Macro, Parity, Profile, SessionMeta } from '../lib/types'
-import { Badge, cx, IconButton } from './ui'
+import { Badge, cx, EmptyHint, IconButton } from './ui'
 
 function parityLetter(parity: Parity): string {
   return (
@@ -38,13 +39,13 @@ function SectionHeader({
   return (
     <div className="flex h-9 shrink-0 items-center justify-between px-3">
       <div className="flex items-center gap-1.5">
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
           {title}
         </span>
-        <span className="rounded bg-white/[0.06] px-1 font-mono text-[10px] leading-4 text-zinc-500">
+        <span className="rounded bg-white/[0.06] px-1 font-mono text-[10px] leading-4 text-zinc-400">
           {count}
         </span>
-        {hint && <span className="text-[10px] text-zinc-700">{hint}</span>}
+        {hint && <span className="text-[10px] text-zinc-500">{hint}</span>}
       </div>
       {onAdd && (
         <button
@@ -93,11 +94,11 @@ function ProfileCard({
         </span>
         {statusDot(session, connecting)}
       </div>
-      <div className="mt-0.5 flex items-center gap-1 font-mono text-[10px] text-zinc-500">
+      <div className="mt-0.5 flex items-center gap-1 font-mono text-[10px] text-zinc-400">
         <span className="truncate">{profile.portName}</span>
-        <span className="text-zinc-700">·</span>
+        <span className="text-zinc-600">·</span>
         <span>{profile.baudRate}</span>
-        <span className="text-zinc-700">·</span>
+        <span className="text-zinc-600">·</span>
         <span>
           {profile.dataBits}
           {parityLetter(profile.parity)}
@@ -176,7 +177,7 @@ function MacroCard({ macro, onEdit }: { macro: Macro; onEdit: () => void }) {
         </Badge>
         {macro.loopMs ? <Badge tone="sky">循环 {macro.loopMs}ms</Badge> : null}
       </div>
-      <div className="mt-0.5 truncate font-mono text-[10px] text-zinc-500">
+      <div className="mt-0.5 truncate font-mono text-[10px] text-zinc-400">
         {preview}
       </div>
       <div className="absolute right-1 top-1.5 hidden items-center gap-0.5 group-hover:flex">
@@ -254,11 +255,12 @@ export function Sidebar({
       />
       <div className="min-h-0 flex-1 overflow-y-auto px-2">
         {profiles.length === 0 ? (
-          <div className="px-2 py-5 text-center text-[11px] leading-relaxed text-zinc-600">
-            还没有连接配置
-            <br />
-            <span className="text-zinc-700">点击右上角 + 新建</span>
-          </div>
+          <EmptyHint
+            compact
+            icon={<Plug size={15} />}
+            title="还没有连接配置"
+            description="点右上角 + 新建一个串口连接"
+          />
         ) : (
           profiles.map((profile) => (
             <ProfileCard
@@ -278,11 +280,12 @@ export function Sidebar({
       />
       <div className="min-h-0 flex-1 overflow-y-auto px-2">
         {macros.length === 0 ? (
-          <div className="px-2 py-4 text-center text-[11px] leading-relaxed text-zinc-600">
-            还没有快捷命令
-            <br />
-            <span className="text-zinc-700">点击右上角 + 新建</span>
-          </div>
+          <EmptyHint
+            compact
+            icon={<Zap size={15} />}
+            title="还没有快捷命令"
+            description="把常用命令存这里，一键发送"
+          />
         ) : (
           macros.map((macro) => (
             <MacroCard
@@ -294,7 +297,7 @@ export function Sidebar({
         )}
       </div>
 
-      <div className="shrink-0 border-t border-white/10 px-3 py-2 text-[10px] leading-relaxed text-zinc-600">
+      <div className="shrink-0 border-t border-white/10 px-3 py-2 text-[10px] leading-relaxed text-zinc-400">
         点击配置打开会话 · 会话在顶部标签切换（Ctrl+Tab）
       </div>
     </aside>

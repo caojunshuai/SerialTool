@@ -24,7 +24,7 @@ export function StatusBar() {
       <span
         className={cx(
           'flex items-center gap-1.5',
-          session ? 'text-emerald-400' : 'text-zinc-600',
+          session ? 'text-emerald-400' : 'text-zinc-400',
         )}
       >
         <span
@@ -39,7 +39,7 @@ export function StatusBar() {
           ? `${session.portName} @ ${session.baudRate}`
           : '未连接'}
       </span>
-      <span className="text-zinc-700">|</span>
+      <span className="text-zinc-600">|</span>
       <span>
         RX <span className="text-zinc-300">{formatBytes(rx)}</span>
       </span>
@@ -48,7 +48,7 @@ export function StatusBar() {
       </span>
       {session && sessions.length > 1 && (
         <>
-          <span className="text-zinc-700">|</span>
+          <span className="text-zinc-600">|</span>
           <span>
             会话 <span className="text-zinc-300">{sessions.length}</span>
           </span>
@@ -56,7 +56,7 @@ export function StatusBar() {
       )}
       {shortDir && (
         <>
-          <span className="text-zinc-700">|</span>
+          <span className="text-zinc-600">|</span>
           <span className="flex min-w-0 items-center gap-1">
             <span className="truncate text-zinc-500" title={dir ?? ''}>
               会话日志 {shortDir}
@@ -64,7 +64,7 @@ export function StatusBar() {
             <button
               type="button"
               title="复制路径"
-              className="text-zinc-600 hover:text-zinc-200"
+              className="text-zinc-500 hover:text-zinc-200"
               onClick={() => {
                 if (dir) {
                   void copyText(dir).then((ok) => {
@@ -79,7 +79,7 @@ export function StatusBar() {
               <button
                 type="button"
                 title="打开目录"
-                className="text-zinc-600 hover:text-zinc-200"
+                className="text-zinc-500 hover:text-zinc-200"
                 onClick={() => {
                   if (dir) {
                     invoke('reveal_session_dir', { path: dir }).catch(() => {
@@ -95,7 +95,7 @@ export function StatusBar() {
         </>
       )}
       <div className="flex-1" />
-      <span className="hidden text-zinc-600 md:inline">
+      <span className="hidden text-zinc-400 md:inline">
         Ctrl+F 搜索 · Ctrl+1~9 快捷发送
       </span>
     </div>

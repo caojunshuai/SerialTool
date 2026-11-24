@@ -19,7 +19,7 @@ function Section({
   return (
     <section className="mb-5 last:mb-0">
       <div className="mb-2 flex items-center justify-between">
-        <h3 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+        <h3 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
           {title}
         </h3>
         {action}
@@ -173,7 +173,7 @@ export function SettingsModal({
           </div>
         }
       >
-        <p className="mb-2 text-[11px] text-zinc-600">
+        <p className="mb-2 text-[11px] text-zinc-400">
           按列表顺序优先匹配，规则命中后会跳过与之重叠的低优先级规则。正则为
           JavaScript 语法。
         </p>
@@ -212,7 +212,7 @@ export function SettingsModal({
                   }
                   className="h-6 w-36 text-[11px]"
                 />
-                <label className="flex cursor-pointer items-center gap-1 text-[10px] text-zinc-500">
+                <label className="flex cursor-pointer items-center gap-1 text-[10px] text-zinc-400">
                   <input
                     type="checkbox"
                     checked={Boolean(rule.bold)}
@@ -224,7 +224,7 @@ export function SettingsModal({
                   加粗
                 </label>
                 <span className="flex-1" />
-                <span className="font-mono text-[10px] text-zinc-600">
+                <span className="font-mono text-[10px] text-zinc-500">
                   #{index + 1}
                 </span>
                 <IconButton

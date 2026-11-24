@@ -65,7 +65,7 @@ export function ViewToolbar(props: ViewToolbarProps) {
         {props.interactive ? '可交互' : '只读'}
       </button>
 
-      <span className="text-[11px] text-zinc-700">|</span>
+      <span className="text-[11px] text-zinc-600">|</span>
 
       {props.searchOpen ? (
         <div className="flex h-7 items-center gap-1 rounded-md border border-white/10 bg-black/40 px-2">
@@ -85,7 +85,7 @@ export function ViewToolbar(props: ViewToolbarProps) {
               }
             }}
             placeholder="搜索终端内容…"
-            className="w-56 bg-transparent font-mono text-xs text-zinc-100 outline-none placeholder:text-zinc-600"
+            className="w-56 bg-transparent font-mono text-xs text-zinc-100 outline-none placeholder:text-zinc-500"
           />
           <button
             type="button"
@@ -95,19 +95,19 @@ export function ViewToolbar(props: ViewToolbarProps) {
               'rounded px-1 text-[11px] font-semibold transition-colors',
               props.caseSensitive
                 ? 'text-emerald-400'
-                : 'text-zinc-600 hover:text-zinc-300',
+                : 'text-zinc-500 hover:text-zinc-300',
             )}
           >
             Aa
           </button>
-          <span className="min-w-[56px] text-center font-mono text-[11px] text-zinc-500">
+          <span className="min-w-[56px] text-center font-mono text-[11px] text-zinc-400">
             {props.query ? `${position}/${props.result.count}` : '—'}
           </span>
           <button
             type="button"
             onClick={props.onPrev}
             title="上一个 (Shift+Enter)"
-            className="text-zinc-500 hover:text-zinc-100"
+            className="text-zinc-400 hover:text-zinc-100"
           >
             <ChevronUp size={14} />
           </button>
@@ -115,7 +115,7 @@ export function ViewToolbar(props: ViewToolbarProps) {
             type="button"
             onClick={props.onNext}
             title="下一个 (Enter)"
-            className="text-zinc-500 hover:text-zinc-100"
+            className="text-zinc-400 hover:text-zinc-100"
           >
             <ChevronDown size={14} />
           </button>
@@ -123,7 +123,7 @@ export function ViewToolbar(props: ViewToolbarProps) {
             type="button"
             onClick={props.onCloseSearch}
             title="关闭搜索 (Esc)"
-            className="text-zinc-500 hover:text-zinc-100"
+            className="text-zinc-400 hover:text-zinc-100"
           >
             <X size={13} />
           </button>
@@ -136,8 +136,8 @@ export function ViewToolbar(props: ViewToolbarProps) {
         >
           <Search size={13} />
           搜索
-          <Keyboard size={12} className="text-zinc-700" />
-          <span className="font-mono text-[10px] text-zinc-700">Ctrl+F</span>
+          <Keyboard size={12} className="text-zinc-500" />
+          <span className="font-mono text-[10px] text-zinc-500">Ctrl+F</span>
         </button>
       )}
 

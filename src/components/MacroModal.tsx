@@ -124,7 +124,7 @@ export function MacroModal({
                 ? '01 03 00 00 00 0A C5 CD'
                 : 'uname -a'
             }
-            className="w-full resize-y rounded-md border border-white/10 bg-black/30 px-2.5 py-2 font-mono text-xs leading-relaxed text-zinc-100 outline-none transition-colors placeholder:text-zinc-600 focus:border-emerald-400/60 focus:ring-1 focus:ring-emerald-400/20"
+            className="w-full resize-y rounded-md border border-white/10 bg-black/30 px-2.5 py-2 font-mono text-xs leading-relaxed text-zinc-100 outline-none transition-colors placeholder:text-zinc-500 focus:border-emerald-400/60 focus:ring-1 focus:ring-emerald-400/20"
           />
         </Field>
 
@@ -147,7 +147,7 @@ export function MacroModal({
                 }}
                 className="w-28 font-mono"
               />
-              <span className="text-[11px] text-zinc-500">毫秒 / 次</span>
+              <span className="text-[11px] text-zinc-400">毫秒 / 次</span>
             </div>
           )}
         </div>

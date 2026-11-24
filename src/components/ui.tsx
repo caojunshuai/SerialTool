@@ -72,7 +72,7 @@ export const Input = forwardRef<
     <input
       ref={ref}
       className={cx(
-        'h-8 rounded-md border border-white/10 bg-black/30 px-2.5 text-xs text-zinc-100 outline-none transition-colors placeholder:text-zinc-600 focus:border-emerald-400/60 focus:ring-1 focus:ring-emerald-400/20 disabled:opacity-50',
+        'h-8 rounded-md border border-white/10 bg-black/30 px-2.5 text-xs text-zinc-100 outline-none transition-colors placeholder:text-zinc-500 focus:border-emerald-400/60 focus:ring-1 focus:ring-emerald-400/20 disabled:opacity-50',
         className,
       )}
       {...rest}
@@ -254,7 +254,7 @@ export function Field({
     <label className={cx('block', className)}>
       <span className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-zinc-400">
         {label}
-        {hint && <span className="font-normal text-zinc-600">{hint}</span>}
+        {hint && <span className="font-normal text-zinc-500">{hint}</span>}
       </span>
       {children}
     </label>
@@ -294,7 +294,7 @@ export function Toggle({
       <span className="min-w-0">
         <span className="block text-xs font-medium text-zinc-200">{label}</span>
         {description && (
-          <span className="mt-0.5 block text-[11px] leading-relaxed text-zinc-500">
+          <span className="mt-0.5 block text-[11px] leading-relaxed text-zinc-400">
             {description}
           </span>
         )}
@@ -349,7 +349,7 @@ export function Modal({
           <div className="min-w-0">
             <h2 className="text-sm font-semibold text-zinc-100">{title}</h2>
             {subtitle && (
-              <p className="mt-0.5 text-[11px] text-zinc-500">{subtitle}</p>
+              <p className="mt-0.5 text-[11px] text-zinc-400">{subtitle}</p>
             )}
           </div>
           <IconButton onClick={onClose} aria-label="关闭">
@@ -390,5 +390,63 @@ export function Badge({
     >
       {children}
     </span>
+  )
+}
+
+/**
+ * 空状态 / 提示卡片：统一深色底 + 虚线边框 + 图标，
+ * 避免把提示文字直接压在近黑背景上导致看不清。
+ */
+export function EmptyHint({
+  icon,
+  title,
+  description,
+  action,
+  compact = false,
+  className,
+}: {
+  icon: ReactNode
+  title: string
+  description?: ReactNode
+  action?: ReactNode
+  compact?: boolean
+  className?: string
+}) {
+  return (
+    <div
+      className={cx(
+        'flex flex-col items-center justify-center rounded-lg border border-dashed border-white/[0.09] bg-white/[0.025] text-center',
+        compact ? 'mx-0.5 my-1.5 px-3 py-6' : 'px-8 py-10',
+        className,
+      )}
+    >
+      <div
+        className={cx(
+          'grid place-items-center rounded-full bg-white/[0.06] text-zinc-300',
+          compact ? 'h-9 w-9' : 'h-12 w-12',
+        )}
+      >
+        {icon}
+      </div>
+      <div
+        className={cx(
+          'mt-3 font-medium text-zinc-200',
+          compact ? 'text-[12px]' : 'text-sm',
+        )}
+      >
+        {title}
+      </div>
+      {description ? (
+        <div
+          className={cx(
+            'mt-1.5 max-w-[280px] leading-relaxed text-zinc-400',
+            compact ? 'text-[11px]' : 'text-xs',
+          )}
+        >
+          {description}
+        </div>
+      ) : null}
+      {action ? <div className="mt-4">{action}</div> : null}
+    </div>
   )
 }

@@ -87,7 +87,7 @@ export function SessionTabs({ onNewProfile }: { onNewProfile: () => void }) {
         </button>
       </div>
 
-      <div className="flex shrink-0 items-center px-3 font-mono text-[10px] text-zinc-600">
+      <div className="flex shrink-0 items-center px-3 font-mono text-[10px] text-zinc-400">
         {sessions.length > 0 ? `${sessions.length} 个会话` : '无会话'}
       </div>
     </div>
