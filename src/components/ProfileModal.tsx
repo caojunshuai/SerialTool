@@ -55,6 +55,17 @@ export function ProfileModal({
   const patch = (value: Partial<Profile>) =>
     setForm((current) => ({ ...current, ...value }))
 
+  const portOptions = ports.map((port) => ({
+    value: port.portName,
+    label: port.label,
+  }))
+  if (form.portName && !ports.some((port) => port.portName === form.portName)) {
+    portOptions.unshift({ value: form.portName, label: form.portName })
+  }
+  if (portOptions.length === 0) {
+    portOptions.push({ value: '', label: '未发现串口' })
+  }
+
   const save = () => {
     const name = form.name.trim() || form.portName || '未命名配置'
     void saveProfile({ ...form, name, updatedAt: Date.now() }).then(onClose)
@@ -91,20 +102,10 @@ export function ProfileModal({
           <div className="flex gap-2">
             <Select
               value={form.portName}
-              onChange={(event) => patch({ portName: event.target.value })}
+              onChange={(value) => patch({ portName: value })}
+              options={portOptions}
               className="min-w-0 flex-1"
-            >
-              {!ports.some((port) => port.portName === form.portName) &&
-                form.portName && (
-                  <option value={form.portName}>{form.portName}</option>
-                )}
-              {ports.length === 0 && <option value="">未发现串口</option>}
-              {ports.map((port) => (
-                <option key={port.portName} value={port.portName}>
-                  {port.label}
-                </option>
-              ))}
-            </Select>
+            />
             <Button
               onClick={() => void refreshPorts()}
               title="刷新串口列表"
@@ -138,54 +139,54 @@ export function ProfileModal({
 
         <Field label="数据位">
           <Select
-            value={form.dataBits}
-            onChange={(event) => patch({ dataBits: Number(event.target.value) })}
+            value={String(form.dataBits)}
+            onChange={(value) => patch({ dataBits: Number(value) })}
+            options={[
+              { value: '8', label: '8' },
+              { value: '7', label: '7' },
+              { value: '6', label: '6' },
+              { value: '5', label: '5' },
+            ]}
             className="w-full"
-          >
-            <option value={8}>8</option>
-            <option value={7}>7</option>
-            <option value={6}>6</option>
-            <option value={5}>5</option>
-          </Select>
+          />
         </Field>
 
         <Field label="校验位">
           <Select
             value={form.parity}
-            onChange={(event) => patch({ parity: event.target.value as Parity })}
+            onChange={(value) => patch({ parity: value as Parity })}
+            options={[
+              { value: 'none', label: 'None（无）' },
+              { value: 'even', label: 'Even（偶）' },
+              { value: 'odd', label: 'Odd（奇）' },
+            ]}
             className="w-full"
-          >
-            <option value="none">None（无）</option>
-            <option value="even">Even（偶）</option>
-            <option value="odd">Odd（奇）</option>
-          </Select>
+          />
         </Field>
 
         <Field label="停止位">
           <Select
             value={form.stopBits}
-            onChange={(event) =>
-              patch({ stopBits: event.target.value as StopBits })
-            }
+            onChange={(value) => patch({ stopBits: value as StopBits })}
+            options={[
+              { value: '1', label: '1' },
+              { value: '2', label: '2' },
+            ]}
             className="w-full"
-          >
-            <option value="1">1</option>
-            <option value="2">2</option>
-          </Select>
+          />
         </Field>
 
         <Field label="流控" className="col-span-2">
           <Select
             value={form.flowControl}
-            onChange={(event) =>
-              patch({ flowControl: event.target.value as FlowControl })
-            }
+            onChange={(value) => patch({ flowControl: value as FlowControl })}
+            options={[
+              { value: 'none', label: '无' },
+              { value: 'hardware', label: '硬件 RTS/CTS' },
+              { value: 'software', label: '软件 XON/XOFF' },
+            ]}
             className="w-full"
-          >
-            <option value="none">无</option>
-            <option value="hardware">硬件 RTS/CTS</option>
-            <option value="software">软件 XON/XOFF</option>
-          </Select>
+          />
         </Field>
 
         <div className="col-span-2 mt-1 grid grid-cols-2 gap-3 rounded-lg border border-white/10 bg-black/20 p-3">

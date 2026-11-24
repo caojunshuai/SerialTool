@@ -74,25 +74,27 @@ export function SendBar({
       />
       <Select
         value={format}
-        onChange={(event) => setFormat(event.target.value as MacroFormat)}
+        onChange={(value) => setFormat(value as MacroFormat)}
+        options={[
+          { value: 'text', label: '文本' },
+          { value: 'hex', label: 'HEX' },
+        ]}
         className="w-[78px] shrink-0"
         title="发送格式"
-      >
-        <option value="text">文本</option>
-        <option value="hex">HEX</option>
-      </Select>
+      />
       <Select
         value={append}
-        onChange={(event) => setAppend(event.target.value as AppendMode)}
+        onChange={(value) => setAppend(value as AppendMode)}
+        options={[
+          { value: 'none', label: '无结尾' },
+          { value: 'crlf', label: 'CRLF' },
+          { value: 'cr', label: 'CR' },
+          { value: 'lf', label: 'LF' },
+        ]}
         disabled={format === 'hex'}
         className="w-[96px] shrink-0"
         title="结尾字符"
-      >
-        <option value="none">无结尾</option>
-        <option value="crlf">CRLF</option>
-        <option value="cr">CR</option>
-        <option value="lf">LF</option>
-      </Select>
+      />
       <Button
         variant="primary"
         onClick={() => void run()}

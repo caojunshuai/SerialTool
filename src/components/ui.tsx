@@ -2,12 +2,13 @@ import {
   type ButtonHTMLAttributes,
   type InputHTMLAttributes,
   type ReactNode,
-  type SelectHTMLAttributes,
   forwardRef,
   useEffect,
+  useRef,
+  useState,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { X } from 'lucide-react'
+import { Check, ChevronDown, X } from 'lucide-react'
 
 export function cx(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(' ')
@@ -79,21 +80,162 @@ export const Input = forwardRef<
   )
 })
 
+export interface SelectOption {
+  value: string
+  label: string
+}
+
+/**
+ * 自绘下拉：原生 select 的弹层跟随系统浅色主题，和暗色界面割裂，
+ * 这里用按钮 + Portal 弹层统一风格，并支持键盘上下/回车/Esc。
+ */
 export function Select({
+  value,
+  options,
+  onChange,
   className,
-  children,
-  ...rest
-}: SelectHTMLAttributes<HTMLSelectElement>) {
+  disabled,
+  title,
+  placeholder,
+}: {
+  value: string
+  options: SelectOption[]
+  onChange: (value: string) => void
+  className?: string
+  disabled?: boolean
+  title?: string
+  placeholder?: string
+}) {
+  const [open, setOpen] = useState(false)
+  const [rect, setRect] = useState<{
+    left: number
+    top: number
+    width: number
+  } | null>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+
+  const current = options.find((option) => option.value === value)
+
+  const openMenu = () => {
+    const el = triggerRef.current
+    if (!el) return
+    const bound = el.getBoundingClientRect()
+    const menuHeight = Math.min(options.length * 30 + 8, 280)
+    const openUp = bound.bottom + menuHeight + 8 > window.innerHeight
+    setRect({
+      left: Math.min(bound.left, window.innerWidth - 220),
+      top: openUp ? bound.top - menuHeight - 4 : bound.bottom + 4,
+      width: Math.max(bound.width, 150),
+    })
+    setOpen(true)
+  }
+
+  useEffect(() => {
+    if (!open) return
+    const close = () => setOpen(false)
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as Node
+      if (menuRef.current?.contains(target)) return
+      if (triggerRef.current?.contains(target)) return
+      close()
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation()
+        close()
+        return
+      }
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault()
+        const index = options.findIndex((option) => option.value === value)
+        const step = event.key === 'ArrowDown' ? 1 : -1
+        const next =
+          options[(index + step + options.length) % options.length]
+        if (next) onChange(next.value)
+        return
+      }
+      if (event.key === 'Enter') {
+        event.preventDefault()
+        close()
+      }
+    }
+    window.addEventListener('mousedown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('resize', close)
+    window.addEventListener('scroll', close, true)
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('resize', close)
+      window.removeEventListener('scroll', close, true)
+    }
+  }, [open, options, value, onChange])
+
   return (
-    <select
-      className={cx(
-        'h-8 rounded-md border border-white/10 bg-black/30 px-2.5 pr-7 text-xs text-zinc-100 outline-none transition-colors focus:border-emerald-400/60 focus:ring-1 focus:ring-emerald-400/20 disabled:opacity-50',
-        className,
-      )}
-      {...rest}
-    >
-      {children}
-    </select>
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        title={title}
+        disabled={disabled}
+        onClick={() => (open ? setOpen(false) : openMenu())}
+        className={cx(
+          'flex h-8 items-center justify-between gap-2 rounded-md border border-white/10 bg-black/30 px-2.5 text-xs text-zinc-100 outline-none transition-colors hover:border-white/20 disabled:pointer-events-none disabled:opacity-50',
+          open && 'border-sky-400/50 bg-black/40',
+          className,
+        )}
+      >
+        <span className="truncate">{current?.label ?? placeholder ?? ''}</span>
+        <ChevronDown
+          size={13}
+          className={cx(
+            'shrink-0 text-zinc-500 transition-transform',
+            open && 'rotate-180',
+          )}
+        />
+      </button>
+
+      {open &&
+        rect &&
+        createPortal(
+          <div
+            ref={menuRef}
+            style={{
+              position: 'fixed',
+              left: rect.left,
+              top: rect.top,
+              minWidth: rect.width,
+              zIndex: 90,
+            }}
+            className="max-h-[280px] overflow-y-auto rounded-md border border-white/10 bg-[#0f1420] p-1 shadow-2xl shadow-black/70"
+          >
+            {options.map((option) => {
+              const selected = option.value === value
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() => {
+                    onChange(option.value)
+                    setOpen(false)
+                  }}
+                  className={cx(
+                    'flex w-full items-center justify-between gap-3 whitespace-nowrap rounded px-2 py-1.5 text-left text-xs transition-colors',
+                    selected
+                      ? 'bg-emerald-500/10 text-emerald-300'
+                      : 'text-zinc-300 hover:bg-white/[0.07] hover:text-zinc-100',
+                  )}
+                >
+                  <span className="truncate">{option.label}</span>
+                  {selected && <Check size={12} className="shrink-0" />}
+                </button>
+              )
+            })}
+          </div>,
+          document.body,
+        )}
+    </>
   )
 }
 

@@ -81,30 +81,28 @@ export function MacroModal({
         <Field label="发送格式">
           <Select
             value={form.format}
-            onChange={(event) =>
-              patch({ format: event.target.value as MacroFormat })
-            }
+            onChange={(value) => patch({ format: value as MacroFormat })}
+            options={[
+              { value: 'text', label: '文本（UTF-8）' },
+              { value: 'hex', label: 'HEX 字节' },
+            ]}
             className="w-full"
-          >
-            <option value="text">文本（UTF-8）</option>
-            <option value="hex">HEX 字节</option>
-          </Select>
+          />
         </Field>
 
         <Field label="结尾字符">
           <Select
             value={form.append}
-            onChange={(event) =>
-              patch({ append: event.target.value as AppendMode })
-            }
+            onChange={(value) => patch({ append: value as AppendMode })}
+            options={[
+              { value: 'none', label: '无' },
+              { value: 'crlf', label: 'CRLF (\\r\\n)' },
+              { value: 'cr', label: 'CR (\\r)' },
+              { value: 'lf', label: 'LF (\\n)' },
+            ]}
             disabled={form.format === 'hex'}
             className="w-full"
-          >
-            <option value="none">无</option>
-            <option value="crlf">CRLF (\r\n)</option>
-            <option value="cr">CR (\r)</option>
-            <option value="lf">LF (\n)</option>
-          </Select>
+          />
         </Field>
 
         <Field
