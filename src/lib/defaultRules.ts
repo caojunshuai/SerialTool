@@ -62,7 +62,7 @@ export function defaultRules(): HighlightRule[] {
     {
       id: 'time',
       name: '时间戳',
-      pattern: '\\b\\d{1,2}:\\d{2}:\\d{2}(?:[.:]\\d{1,6})?\\b',
+      pattern: '\\b\\d{1,2}:\\d{2}:\\d{2}\\b',
       color: '#a6e22e',
       enabled: true,
     },
@@ -98,7 +98,7 @@ export function defaultRules(): HighlightRule[] {
       id: 'num',
       name: '数字',
       pattern: '(?<![\\w.])-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?',
-      color: '#a6e22e',
+      color: '#ae81ff',
       enabled: true,
     },
   ]
@@ -164,16 +164,86 @@ const LEGACY: Record<string, { pattern: string; color: string; bold: boolean }> 
     },
   }
 
-/**
- * 规则迁移：整组规则仍是上一版默认（pattern/颜色/加粗都没动）时，
- * 升级为新的 WindTerm 配色；用户自己改过或加过规则就原样保留。
- */
-export function migrateRules(
-  rules: HighlightRule[] | null | undefined,
-): HighlightRule[] {
-  if (!rules || rules.length === 0) return defaultRules()
-  const untouched = rules.every((rule) => {
-    const sig = LEGACY[rule.id]
+/** WindTerm 配色第一版（数字绿色、时间含毫秒），同样允许自动升级 */
+const LEGACY_WINDTERM: Record<
+  string,
+  { pattern: string; color: string; bold: boolean }
+> = {
+  'lv-fatal': {
+    pattern: '\\b(FATAL|CRITICAL|PANIC|kernel panic|OOM|segfault)\\b',
+    color: '#f92672',
+    bold: true,
+  },
+  'lv-error': {
+    pattern: '\\b(ERROR|ERR|FAILED|FAIL|错误|失败|异常)\\b',
+    color: '#f92672',
+    bold: true,
+  },
+  'lv-warn': {
+    pattern: '\\b(WARN|WARNING|警告|超时|timeout|timed out)\\b',
+    color: '#e6db74',
+    bold: true,
+  },
+  'lv-info': {
+    pattern: '\\b(INFO|NOTICE|信息)\\b',
+    color: '#5c9cd6',
+    bold: false,
+  },
+  'lv-debug': {
+    pattern: '\\b(DEBUG|TRACE|VERBOSE)\\b',
+    color: '#d59045',
+    bold: false,
+  },
+  ok: {
+    pattern: '\\b(OK|SUCCESS|DONE|PASS|成功|完成)\\b',
+    color: '#a6e22e',
+    bold: false,
+  },
+  date: {
+    pattern: '\\b\\d{1,2}/\\d{1,2}\\b',
+    color: '#ae81ff',
+    bold: false,
+  },
+  time: {
+    pattern: '\\b\\d{1,2}:\\d{2}:\\d{2}(?:[.:]\\d{1,6})?\\b',
+    color: '#a6e22e',
+    bold: false,
+  },
+  tag: {
+    pattern: '\\[[A-Z][A-Z0-9_]{2,}\\]',
+    color: '#e6db74',
+    bold: false,
+  },
+  ip: {
+    pattern: '\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b',
+    color: '#66d9ef',
+    bold: false,
+  },
+  mac: {
+    pattern: '\\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\\b',
+    color: '#fd971f',
+    bold: false,
+  },
+  hex: {
+    pattern: '\\b0[xX][0-9a-fA-F]+\\b',
+    color: '#ae81ff',
+    bold: false,
+  },
+  num: {
+    pattern: '(?<![\\w.])-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?',
+    color: '#a6e22e',
+    bold: false,
+  },
+}
+
+function matchesDefaults(
+  rules: HighlightRule[],
+  signatures: Record<string, { pattern: string; color: string; bold: boolean }>,
+): boolean {
+  const ids = Object.keys(signatures)
+  if (rules.length !== ids.length) return false
+  return rules.every((rule) => {
+    const sig = signatures[rule.id]
     return (
       !!sig &&
       sig.pattern === rule.pattern &&
@@ -181,5 +251,18 @@ export function migrateRules(
       Boolean(rule.bold) === sig.bold
     )
   })
-  return untouched ? defaultRules() : rules
+}
+
+/**
+ * 规则迁移：整组规则仍是历史默认（pattern/颜色/加粗都没动）时，
+ * 升级为当前配色；用户自己改过或加过规则就原样保留。
+ */
+export function migrateRules(
+  rules: HighlightRule[] | null | undefined,
+): HighlightRule[] {
+  if (!rules || rules.length === 0) return defaultRules()
+  if (matchesDefaults(rules, LEGACY) || matchesDefaults(rules, LEGACY_WINDTERM)) {
+    return defaultRules()
+  }
+  return rules
 }
