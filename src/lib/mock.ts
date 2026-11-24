@@ -6,7 +6,8 @@ import type {
   StatusInfo,
 } from './types'
 
-/* 浏览器里没有 Tauri 后端时使用的假实现，便于 UI 调试 */
+/* 浏览器里没有 Tauri 后端时使用的假实现，便于 UI 调试。
+   支持多会话并发，行为与 Rust 侧保持一致。 */
 
 type Handler = (payload: unknown) => void
 const handlers = new Map<string, Set<Handler>>()
@@ -83,6 +84,20 @@ function seed(): Db {
         createdAt: seedTime - 60_000,
         updatedAt: seedTime - 60_000,
       },
+      {
+        id: 'p-com7',
+        name: '传感器 COM7',
+        portName: 'COM7',
+        baudRate: 921600,
+        dataBits: 8,
+        stopBits: '1',
+        parity: 'none',
+        flowControl: 'none',
+        dtr: true,
+        rts: true,
+        createdAt: seedTime - 120_000,
+        updatedAt: seedTime - 120_000,
+      },
     ],
     macros: [
       { id: 'm1', name: '版本信息', payload: 'uname -a', format: 'text', append: 'crlf' },
@@ -118,17 +133,29 @@ function persist() {
   }
 }
 
-let connected = false
-let sessionId = 0
-let rxBytes = 0
-let txBytes = 0
-let currentPort = ''
-let currentBaud = 115200
-let tick = 0
-let inputBuf = ''
-let lastCr = false
-let demoAtLineStart = true
-let timer: ReturnType<typeof setInterval> | undefined
+/* ---------- 会话（多个并发） ---------- */
+
+interface MockSession {
+  id: number
+  profileName: string
+  port: string
+  baud: number
+  rx: number
+  tx: number
+  tick: number
+  input: string
+  lastCr: boolean
+  atLineStart: boolean
+  demo: boolean
+  timer?: ReturnType<typeof setInterval>
+}
+
+const sessions = new Map<number, MockSession>()
+let nextSessionId = 1
+
+function sessionFromArgs(args: Record<string, unknown>): MockSession | undefined {
+  return sessions.get(Number(args.sessionId))
+}
 
 function tsNow(): string {
   const d = new Date()
@@ -136,12 +163,11 @@ function tsNow(): string {
   return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`
 }
 
-function emitChunk(text: string) {
+function emitChunk(sessionId: number, text: string) {
   emit('serial://chunk', { sessionId, text })
 }
 
-function fakeLine(): string {
-  tick += 1
+function fakeLine(tick: number): string {
   const t = (12 + tick * 0.37).toFixed(3).padStart(10, ' ')
   switch (tick % 7) {
     case 0:
@@ -169,19 +195,27 @@ function fakeLine(): string {
   }
 }
 
-function startDemo() {
-  timer = setInterval(() => {
-    const line = fakeLine()
-    rxBytes += line.length
-    const prefix = demoAtLineStart ? '' : '\r\n'
-    demoAtLineStart = true
-    emitChunk(`${prefix}${line}\r\n`)
+function startDemo(session: MockSession) {
+  session.timer = setInterval(() => {
+    session.tick += 1
+    const line = fakeLine(session.tick)
+    session.rx += line.length
+    const prefix = session.atLineStart ? '' : '\r\n'
+    session.atLineStart = true
+    emitChunk(session.id, `${prefix}${line}\r\n`)
   }, 900)
 }
 
-function runDemoCommand(): string {
-  const cmd = inputBuf.trim()
-  inputBuf = ''
+function stopDemo(session: MockSession) {
+  if (session.timer !== undefined) {
+    clearInterval(session.timer)
+    session.timer = undefined
+  }
+}
+
+function runDemoCommand(session: MockSession): string {
+  const cmd = session.input.trim()
+  session.input = ''
   let out = ''
   const push = (line: string) => {
     out += line + '\r\n'
@@ -206,7 +240,7 @@ function runDemoCommand(): string {
       push(new Date().toString())
       break
     case 'uptime':
-      push(` 12:34:56 up ${Math.floor(tick / 60)} min, 1 user, load average: 0.08, 0.12, 0.09`)
+      push(` 12:34:56 up ${Math.floor(session.tick / 60)} min, 1 user, load average: 0.08, 0.12, 0.09`)
       break
     default:
       if (cmd.startsWith('echo ')) push(cmd.slice(5))
@@ -216,47 +250,41 @@ function runDemoCommand(): string {
   return out
 }
 
-function demoWrite(data: string) {
+function demoWrite(session: MockSession, data: string) {
   let echo = ''
   for (const ch of data) {
     if (ch === '\r') {
-      lastCr = true
+      session.lastCr = true
       echo += '\r\n'
-      echo += runDemoCommand()
+      echo += runDemoCommand(session)
     } else if (ch === '\n') {
-      if (lastCr) {
-        lastCr = false
+      if (session.lastCr) {
+        session.lastCr = false
       } else {
         echo += '\r\n'
-        echo += runDemoCommand()
+        echo += runDemoCommand(session)
       }
     } else if (ch === '\x7f' || ch === '\b') {
-      if (inputBuf) {
-        inputBuf = inputBuf.slice(0, -1)
+      if (session.input) {
+        session.input = session.input.slice(0, -1)
         echo += '\b \b'
       }
     } else if (ch === '\x03') {
-      inputBuf = ''
+      session.input = ''
       echo += '^C\r\nroot@demo:~# '
     } else if (ch >= ' ' || ch === '\t') {
-      inputBuf += ch
+      session.input += ch
       echo += ch
     }
   }
-  rxBytes += echo.length
-  demoAtLineStart = echo.endsWith('\n')
-  if (echo) emitChunk(echo)
-}
-
-function stopDemo() {
-  if (timer !== undefined) {
-    clearInterval(timer)
-    timer = undefined
-  }
+  session.rx += echo.length
+  session.atLineStart = echo.endsWith('\n')
+  if (echo) emitChunk(session.id, echo)
 }
 
 function sendInput(args: Record<string, unknown>) {
-  if (!connected) throw new Error('未连接')
+  const session = sessionFromArgs(args)
+  if (!session) throw new Error('会话不存在')
   const data = String(args.data ?? '')
   const asHex = Boolean(args.asHex)
   const log = Boolean(args.log)
@@ -264,10 +292,10 @@ function sendInput(args: Record<string, unknown>) {
   const bytes = asHex
     ? Math.floor(data.replace(/[^0-9a-fA-F]/g, '').length / 2)
     : new TextEncoder().encode(data).length
-  txBytes += bytes
+  session.tx += bytes
   if (log) {
     emit('serial://tx', {
-      sessionId,
+      sessionId: session.id,
       line: {
         ts: tsNow(),
         dir: 'tx',
@@ -275,7 +303,7 @@ function sendInput(args: Record<string, unknown>) {
       },
     })
   }
-  if (currentPort === 'demo://live') demoWrite(data)
+  if (session.demo) demoWrite(session, data)
 }
 
 export async function mockInvoke<T>(
@@ -299,40 +327,48 @@ export async function mockInvoke<T>(
       ] as unknown as T
 
     case 'connect': {
-      if (connected) throw new Error('已有连接，请先断开')
       const profile = args.profile as Profile
-      sessionId += 1
-      connected = true
-      currentPort = profile.portName
-      currentBaud = profile.baudRate
-      rxBytes = 0
-      txBytes = 0
-      tick = 0
-      inputBuf = ''
-      lastCr = false
-      demoAtLineStart = true
-      if (currentPort === 'demo://live') {
+      const session: MockSession = {
+        id: nextSessionId++,
+        profileName: profile.name,
+        port: profile.portName,
+        baud: profile.baudRate,
+        rx: 0,
+        tx: 0,
+        tick: 0,
+        input: '',
+        lastCr: false,
+        atLineStart: true,
+        demo: profile.portName === 'demo://live',
+      }
+      sessions.set(session.id, session)
+      if (session.demo) {
         // 稍后推送，确保前端已经拿到 sessionId
         setTimeout(() => {
-          demoAtLineStart = false
+          session.atLineStart = false
           emitChunk(
+            session.id,
             'SerialTool demo device (emulated Linux 6.1.0)\r\nroot@demo:~# ',
           )
         }, 60)
-        startDemo()
+        startDemo(session)
       }
       return {
-        sessionId,
-        portName: profile.portName,
-        baudRate: profile.baudRate,
+        sessionId: session.id,
+        portName: session.port,
+        baudRate: session.baud,
         sessionDir: null,
       } satisfies ConnectInfo as unknown as T
     }
 
-    case 'disconnect':
-      stopDemo()
-      connected = false
+    case 'disconnect': {
+      const session = sessionFromArgs(args)
+      if (session) {
+        stopDemo(session)
+        sessions.delete(session.id)
+      }
       return undefined as T
+    }
 
     case 'send_input':
       sendInput(args)
@@ -341,17 +377,31 @@ export async function mockInvoke<T>(
     case 'set_lines':
       return undefined as T
 
-    case 'get_status':
+    case 'get_status': {
+      const session = sessionFromArgs(args)
+      if (!session) {
+        return {
+          connected: false,
+          portName: null,
+          baudRate: null,
+          profileName: null,
+          sessionId: null,
+          rxBytes: 0,
+          txBytes: 0,
+          sessionDir: null,
+        } satisfies StatusInfo as unknown as T
+      }
       return {
-        connected,
-        portName: connected ? currentPort : null,
-        baudRate: connected ? currentBaud : null,
-        profileName: null,
-        sessionId: connected ? sessionId : null,
-        rxBytes,
-        txBytes,
+        connected: true,
+        portName: session.port,
+        baudRate: session.baud,
+        profileName: session.profileName,
+        sessionId: session.id,
+        rxBytes: session.rx,
+        txBytes: session.tx,
         sessionDir: null,
       } satisfies StatusInfo as unknown as T
+    }
 
     case 'save_settings':
       db.settings = args.settings as Settings
@@ -385,6 +435,35 @@ export async function mockInvoke<T>(
       db.macros = db.macros.filter((m) => m.id !== String(args.id))
       persist()
       return db.macros as unknown as T
+
+    case 'get_session': {
+      const session = sessionFromArgs(args)
+      if (session) {
+        return {
+          id: session.id,
+          profileName: session.profileName,
+          portName: session.port,
+          baudRate: session.baud,
+          sessionDir: null,
+        } as unknown as T
+      }
+      // 浏览器里每个标签页是独立 JS 上下文，拿不到主页面内存中的会话；
+      // 给个占位会话，方便单独调试独立窗口的 UI（真实后端是进程内共享的）
+      return {
+        id: Number(args.sessionId),
+        profileName: '独立窗口（mock）',
+        portName: 'demo://live',
+        baudRate: 115200,
+        sessionDir: null,
+      } as unknown as T
+    }
+
+    case 'open_session_window': {
+      const session = sessionFromArgs(args)
+      if (!session) throw new Error('会话不存在')
+      window.open(`${window.location.pathname}?session=${session.id}`, '_blank')
+      return undefined as T
+    }
 
     case 'reveal_session_dir':
       return undefined as T

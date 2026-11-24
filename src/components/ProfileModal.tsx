@@ -48,7 +48,7 @@ export function ProfileModal({
     setForm(
       profile
         ? { ...profile }
-        : blankProfile(state.draftPort || state.ports[0]?.portName || ''),
+        : blankProfile(state.ports[0]?.portName || ''),
     )
   }, [open, profile])
 

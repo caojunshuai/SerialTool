@@ -5,8 +5,13 @@ import { useStore } from '../lib/store'
 import type { AppendMode, MacroFormat } from '../lib/types'
 import { Button, Input, Select } from './ui'
 
-export function SendBar() {
-  const connection = useStore((s) => s.connection)
+export function SendBar({
+  sessionId,
+  enabled,
+}: {
+  sessionId: number
+  enabled: boolean
+}) {
   const send = useStore((s) => s.send)
   const [text, setText] = useState('')
   const [format, setFormat] = useState<MacroFormat>('text')
@@ -18,7 +23,7 @@ export function SendBar() {
   const run = async () => {
     const value = text
     if (!value) return
-    const ok = await send(value, format, append)
+    const ok = await send(sessionId, value, format, append)
     if (ok) {
       history.current = [
         value,
@@ -63,9 +68,7 @@ export function SendBar() {
         onKeyDown={onKeyDown}
         spellCheck={false}
         placeholder={
-          connection
-            ? '输入要发送的数据，Enter 发送，↑↓ 翻历史'
-            : '未连接 — 先打开串口'
+          enabled ? '输入要发送的数据，Enter 发送，↑↓ 翻历史' : '连接已关闭'
         }
         className="min-w-0 flex-1 font-mono"
       />
@@ -93,7 +96,7 @@ export function SendBar() {
       <Button
         variant="primary"
         onClick={() => void run()}
-        disabled={!connection || !text}
+        disabled={!enabled || !text}
         className="px-4"
       >
         <Send size={13} />

@@ -4,7 +4,6 @@ import { defaultRules } from './defaultRules'
 import { appendLabel, appendSuffix, errorText } from './format'
 import { invoke } from './ipc'
 import type {
-  AppConnection,
   AppendMode,
   Bootstrap,
   ConnectInfo,
@@ -12,6 +11,7 @@ import type {
   MacroFormat,
   PortInfo,
   Profile,
+  SessionMeta,
   Settings,
   StatusInfo,
 } from './types'
@@ -39,29 +39,36 @@ interface AppStore {
   profiles: Profile[]
   macros: Macro[]
   settings: Settings
-  selectedProfileId: string | null
-  draftPort: string
-  draftBaud: number
-  connection: AppConnection | null
-  status: StatusInfo | null
-  busy: boolean
   toast: ToastMsg | null
   loopingMacroId: string | null
+  /** 已打开的会话（支持多个） */
+  sessions: SessionMeta[]
+  activeSessionId: number | null
+  statuses: Record<number, StatusInfo>
+  connectingProfileIds: string[]
 
   init: () => Promise<void>
   refreshPorts: () => Promise<void>
-  applyProfile: (profile: Profile) => void
-  setDraft: (patch: { port?: string; baud?: number }) => void
-  connect: () => Promise<void>
-  disconnect: () => Promise<void>
-  send: (payload: string, format: MacroFormat, append: AppendMode) => Promise<boolean>
-  sendMacro: (macro: Macro) => Promise<boolean>
-  terminalInput: (data: string) => void
   updateSettings: (patch: Partial<Settings>) => void
+
+  openProfile: (profileId: string) => Promise<void>
+  closeSession: (sessionId: number) => Promise<void>
+  setActiveSession: (sessionId: number | null) => void
+  setSessionStatus: (sessionId: number, status: StatusInfo) => void
+
   saveProfile: (profile: Profile) => Promise<void>
   deleteProfile: (id: string) => Promise<void>
   saveMacro: (macro: Macro) => Promise<void>
   deleteMacro: (id: string) => Promise<void>
+
+  send: (
+    sessionId: number,
+    payload: string,
+    format: MacroFormat,
+    append: AppendMode,
+  ) => Promise<boolean>
+  sendMacro: (macro: Macro) => Promise<boolean>
+  terminalInput: (sessionId: number, data: string) => void
   setLooping: (id: string | null) => void
   notify: (kind: ToastMsg['kind'], text: string) => void
   dismissToast: () => void
@@ -78,47 +85,23 @@ function persistSettings(settings: Settings) {
   }, 250)
 }
 
-function buildProfile(
-  base: Profile | undefined,
-  portName: string,
-  baudRate: number,
-): Profile {
-  return {
-    id: base?.id ?? `adhoc-${Date.now()}`,
-    name: base?.name ?? '临时连接',
-    portName,
-    baudRate,
-    dataBits: base?.dataBits ?? 8,
-    stopBits: base?.stopBits ?? '1',
-    parity: base?.parity ?? 'none',
-    flowControl: base?.flowControl ?? 'none',
-    dtr: base?.dtr ?? true,
-    rts: base?.rts ?? true,
-    createdAt: base?.createdAt ?? Date.now(),
-    updatedAt: Date.now(),
-  }
-}
-
 export const useStore = create<AppStore>((set, get) => ({
   ready: false,
   ports: [],
   profiles: [],
   macros: [],
   settings: { ...fallbackSettings },
-  selectedProfileId: null,
-  draftPort: '',
-  draftBaud: 115200,
-  connection: null,
-  status: null,
-  busy: false,
   toast: null,
   loopingMacroId: null,
+  sessions: [],
+  activeSessionId: null,
+  statuses: {},
+  connectingProfileIds: [],
 
   async init() {
     try {
       const boot = await invoke<Bootstrap>('bootstrap')
       const settings: Settings = { ...fallbackSettings, ...boot.settings }
-      // 老版本可能把回滚行数存得很大，这里统一收敛到 xterm 能承受的范围
       settings.maxLines = Math.min(
         50_000,
         Math.max(1_000, settings.maxLines || fallbackSettings.maxLines),
@@ -126,23 +109,8 @@ export const useStore = create<AppStore>((set, get) => ({
       if (!settings.highlightRules || settings.highlightRules.length === 0) {
         settings.highlightRules = defaultRules()
       }
-      set({
-        settings,
-        profiles: boot.profiles,
-        macros: boot.macros,
-      })
+      set({ settings, profiles: boot.profiles, macros: boot.macros })
       await get().refreshPorts()
-      const selected =
-        boot.profiles.find((p) => p.id === settings.lastProfileId) ??
-        boot.profiles[0] ??
-        null
-      if (selected) {
-        set({
-          selectedProfileId: selected.id,
-          draftPort: selected.portName,
-          draftBaud: selected.baudRate,
-        })
-      }
       set({ ready: true })
     } catch (err) {
       set({ ready: true })
@@ -153,100 +121,10 @@ export const useStore = create<AppStore>((set, get) => ({
   async refreshPorts() {
     try {
       const ports = await invoke<PortInfo[]>('list_ports')
-      const current = get().draftPort
-      const keep = current || ports[0]?.portName || ''
-      set({ ports, draftPort: keep })
+      set({ ports })
     } catch (err) {
       get().notify('error', `枚举串口失败: ${errorText(err)}`)
     }
-  },
-
-  applyProfile(profile) {
-    set({
-      selectedProfileId: profile.id,
-      draftPort: profile.portName,
-      draftBaud: profile.baudRate,
-    })
-    get().updateSettings({ lastProfileId: profile.id })
-  },
-
-  setDraft(patch) {
-    set({
-      draftPort: patch.port ?? get().draftPort,
-      draftBaud: patch.baud ?? get().draftBaud,
-    })
-  },
-
-  async connect() {
-    const { draftPort, draftBaud, profiles, selectedProfileId } = get()
-    if (!draftPort) {
-      get().notify('error', '请选择串口')
-      return
-    }
-    const base = profiles.find((p) => p.id === selectedProfileId)
-    const profile = buildProfile(base, draftPort, draftBaud)
-    try {
-      set({ busy: true })
-      const info = await invoke<ConnectInfo>('connect', { profile })
-      set({
-        connection: {
-          sessionId: info.sessionId,
-          portName: info.portName,
-          baudRate: info.baudRate,
-          sessionDir: info.sessionDir ?? null,
-        },
-        status: null,
-      })
-      if (base) get().updateSettings({ lastProfileId: base.id })
-      get().notify('success', `已连接 ${info.portName} @ ${info.baudRate}`)
-    } catch (err) {
-      get().notify('error', errorText(err))
-    } finally {
-      set({ busy: false })
-    }
-  },
-
-  async disconnect() {
-    try {
-      await invoke('disconnect')
-    } catch {
-      /* 端口可能已被拔出 */
-    }
-    set({ connection: null, status: null, loopingMacroId: null })
-  },
-
-  async send(payload, format, append) {
-    if (!get().connection) {
-      get().notify('error', '请先连接串口')
-      return false
-    }
-    if (!payload) return false
-    const data = format === 'text' ? payload + appendSuffix(append) : payload
-    const display =
-      format === 'hex' ? `HEX ${payload}` : payload + appendLabel(append)
-    try {
-      await invoke('send_input', {
-        data,
-        asHex: format === 'hex',
-        log: true,
-        display,
-      })
-      return true
-    } catch (err) {
-      get().notify('error', errorText(err))
-      return false
-    }
-  },
-
-  async sendMacro(macro) {
-    return get().send(macro.payload, macro.format, macro.append)
-  },
-
-  terminalInput(data) {
-    if (!get().connection || !data) return
-    invoke('send_input', { data, asHex: false, log: false }).catch(() => {
-      /* 断线由 status 事件兜底 */
-    })
   },
 
   updateSettings(patch) {
@@ -255,15 +133,85 @@ export const useStore = create<AppStore>((set, get) => ({
     persistSettings(settings)
   },
 
+  async openProfile(profileId) {
+    const { profiles, sessions } = get()
+    const profile = profiles.find((item) => item.id === profileId)
+    if (!profile) return
+
+    const existing = sessions.find((item) => item.profileId === profileId)
+    if (existing) {
+      set({ activeSessionId: existing.id })
+      return
+    }
+    if (get().connectingProfileIds.includes(profileId)) return
+
+    set({
+      connectingProfileIds: [...get().connectingProfileIds, profileId],
+    })
+    try {
+      const info = await invoke<ConnectInfo>('connect', { profile })
+      const meta: SessionMeta = {
+        id: info.sessionId,
+        profileId: profile.id,
+        profileName: profile.name,
+        portName: info.portName,
+        baudRate: info.baudRate,
+        sessionDir: info.sessionDir ?? null,
+      }
+      set({
+        sessions: [...get().sessions, meta],
+        activeSessionId: meta.id,
+      })
+      get().updateSettings({ lastProfileId: profile.id })
+      get().notify('success', `已连接 ${info.portName} @ ${info.baudRate}`)
+    } catch (err) {
+      get().notify('error', errorText(err))
+    } finally {
+      set({
+        connectingProfileIds: get().connectingProfileIds.filter(
+          (id) => id !== profileId,
+        ),
+      })
+    }
+  },
+
+  async closeSession(sessionId) {
+    try {
+      await invoke('disconnect', { sessionId })
+    } catch {
+      /* 端口可能已被拔出 */
+    }
+    const sessions = get().sessions.filter((item) => item.id !== sessionId)
+    const statuses = { ...get().statuses }
+    delete statuses[sessionId]
+    let active = get().activeSessionId
+    if (active === sessionId) {
+      active = sessions.length > 0 ? sessions[sessions.length - 1].id : null
+    }
+    set({
+      sessions,
+      statuses,
+      activeSessionId: active,
+      loopingMacroId: active === null ? null : get().loopingMacroId,
+    })
+  },
+
+  setActiveSession(sessionId) {
+    if (sessionId !== null && !get().sessions.some((s) => s.id === sessionId)) {
+      return
+    }
+    set({ activeSessionId: sessionId })
+  },
+
+  setSessionStatus(sessionId, status) {
+    if (!get().sessions.some((s) => s.id === sessionId)) return
+    set({ statuses: { ...get().statuses, [sessionId]: status } })
+  },
+
   async saveProfile(profile) {
     try {
       const profiles = await invoke<Profile[]>('upsert_profile', { profile })
-      set({
-        profiles,
-        selectedProfileId: profile.id,
-        draftPort: profile.portName,
-        draftBaud: profile.baudRate,
-      })
+      set({ profiles })
       get().updateSettings({ lastProfileId: profile.id })
       get().notify('success', '连接配置已保存')
     } catch (err) {
@@ -275,9 +223,6 @@ export const useStore = create<AppStore>((set, get) => ({
     try {
       const profiles = await invoke<Profile[]>('delete_profile', { id })
       set({ profiles })
-      if (get().selectedProfileId === id) {
-        set({ selectedProfileId: null })
-      }
     } catch (err) {
       get().notify('error', errorText(err))
     }
@@ -300,6 +245,44 @@ export const useStore = create<AppStore>((set, get) => ({
     } catch (err) {
       get().notify('error', errorText(err))
     }
+  },
+
+  async send(sessionId, payload, format, append) {
+    if (!payload) return false
+    const data = format === 'text' ? payload + appendSuffix(append) : payload
+    const display =
+      format === 'hex' ? `HEX ${payload}` : payload + appendLabel(append)
+    try {
+      await invoke('send_input', {
+        sessionId,
+        data,
+        asHex: format === 'hex',
+        log: true,
+        display,
+      })
+      return true
+    } catch (err) {
+      get().notify('error', errorText(err))
+      return false
+    }
+  },
+
+  async sendMacro(macro) {
+    const sessionId = get().activeSessionId
+    if (sessionId === null) {
+      get().notify('error', '请先在左侧打开一个连接')
+      return false
+    }
+    return get().send(sessionId, macro.payload, macro.format, macro.append)
+  },
+
+  terminalInput(sessionId, data) {
+    if (!data) return
+    invoke('send_input', { sessionId, data, asHex: false, log: false }).catch(
+      () => {
+        /* 断线由 status 事件兜底 */
+      },
+    )
   },
 
   setLooping(id) {

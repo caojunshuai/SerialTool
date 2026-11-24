@@ -7,14 +7,16 @@ import { useStore } from '../lib/store'
 import { cx } from './ui'
 
 export function StatusBar() {
-  const connection = useStore((s) => s.connection)
-  const status = useStore((s) => s.status)
+  const sessions = useStore((s) => s.sessions)
+  const activeId = useStore((s) => s.activeSessionId)
+  const statuses = useStore((s) => s.statuses)
   const notify = useStore((s) => s.notify)
 
-  const connected = Boolean(connection)
+  const session = sessions.find((item) => item.id === activeId) ?? null
+  const status = activeId !== null ? statuses[activeId] : undefined
   const rx = status?.rxBytes ?? 0
   const tx = status?.txBytes ?? 0
-  const dir = connection?.sessionDir ?? status?.sessionDir ?? null
+  const dir = session?.sessionDir ?? status?.sessionDir ?? null
   const shortDir = dir ? dir.split(/[\\/]/).slice(-2).join('\\') : ''
 
   return (
@@ -22,19 +24,19 @@ export function StatusBar() {
       <span
         className={cx(
           'flex items-center gap-1.5',
-          connected ? 'text-emerald-400' : 'text-zinc-600',
+          session ? 'text-emerald-400' : 'text-zinc-600',
         )}
       >
         <span
           className={cx(
             'h-1.5 w-1.5 rounded-full',
-            connected
+            session
               ? 'bg-emerald-400 shadow-[0_0_6px_1px] shadow-emerald-400/60'
               : 'bg-zinc-600',
           )}
         />
-        {connected && connection
-          ? `${connection.portName} @ ${connection.baudRate}`
+        {session
+          ? `${session.portName} @ ${session.baudRate}`
           : '未连接'}
       </span>
       <span className="text-zinc-700">|</span>
@@ -44,6 +46,14 @@ export function StatusBar() {
       <span>
         TX <span className="text-zinc-300">{formatBytes(tx)}</span>
       </span>
+      {session && sessions.length > 1 && (
+        <>
+          <span className="text-zinc-700">|</span>
+          <span>
+            会话 <span className="text-zinc-300">{sessions.length}</span>
+          </span>
+        </>
+      )}
       {shortDir && (
         <>
           <span className="text-zinc-700">|</span>

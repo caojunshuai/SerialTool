@@ -103,8 +103,20 @@ export interface Bootstrap {
   macros: Macro[]
 }
 
-export interface AppConnection {
-  sessionId: number
+/** 一个已打开的串口会话（可同时存在多个） */
+export interface SessionMeta {
+  id: number
+  profileId: string
+  profileName: string
+  portName: string
+  baudRate: number
+  sessionDir: string | null
+}
+
+/** 独立窗口按 sessionId 拉取会话信息 */
+export interface SessionInfo {
+  id: number
+  profileName: string
   portName: string
   baudRate: number
   sessionDir: string | null

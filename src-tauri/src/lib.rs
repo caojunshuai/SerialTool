@@ -4,6 +4,7 @@ mod model;
 mod serial;
 mod storage;
 
+use std::collections::HashMap;
 use std::sync::Mutex;
 
 use tauri::{Manager, WindowEvent};
@@ -26,7 +27,7 @@ pub fn run() {
                     settings,
                     profiles,
                     macros,
-                    connection: None,
+                    sessions: HashMap::new(),
                     next_session_id: 1,
                 }),
             });
@@ -42,6 +43,8 @@ pub fn run() {
             commands::list_ports,
             commands::connect,
             commands::disconnect,
+            commands::get_session,
+            commands::open_session_window,
             commands::send_input,
             commands::set_lines,
             commands::get_status,

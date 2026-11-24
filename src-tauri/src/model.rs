@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex};
 
@@ -126,7 +127,8 @@ pub struct Inner {
     pub settings: Settings,
     pub profiles: Vec<Profile>,
     pub macros: Vec<Macro>,
-    pub connection: Option<Connection>,
+    /// 会话表：每个串口连接独立，可同时存在多个
+    pub sessions: HashMap<u64, Connection>,
     pub next_session_id: u64,
 }
 
@@ -138,7 +140,7 @@ pub struct AppState {
 impl AppState {
     pub fn shutdown(&self) {
         if let Ok(mut inner) = self.inner.lock() {
-            if let Some(conn) = inner.connection.take() {
+            for (_, conn) in inner.sessions.drain() {
                 conn.stop.store(true, std::sync::atomic::Ordering::SeqCst);
                 if let Ok(mut slot) = conn.session.lock() {
                     if let Some(logger) = slot.as_mut() {
