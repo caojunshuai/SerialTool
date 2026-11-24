@@ -63,8 +63,8 @@ const PROMPT_TAIL =
 const SCREEN_IDLE_MS = 8000
 const MAX_SCROLLBACK = 50_000
 
-/** 时间戳列：HH:MM:SS.mmm */
-const STAMP_CHARS = 12
+/** 时间戳列：[HH:MM:SS.mmm] */
+const STAMP_CHARS = 14
 const STAMP_GAP = 10
 const STAMP_COLOR = '#8b9db4'
 
@@ -84,9 +84,9 @@ interface LineStamp {
 
 function stampText(date = new Date()): string {
   const pad = (value: number, width = 2) => String(value).padStart(width, '0')
-  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(
+  return `[${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(
     date.getSeconds(),
-  )}.${pad(date.getMilliseconds(), 3)}`
+  )}.${pad(date.getMilliseconds(), 3)}]`
 }
 
 export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
