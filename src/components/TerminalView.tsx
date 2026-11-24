@@ -398,7 +398,7 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
           for (let y = 0; y < rows; y += 1) {
             if (texts[y]) continue
             const line = buffer.getLine(base + y)
-            if (!line || line.isWrapped) continue
+            if (!line) continue
             if (!line.translateToString(true).trim()) continue
             texts[y] = now
           }
@@ -415,7 +415,7 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
         // 返回 true 表示这一行确实有内容（用于推进 last）
         const ensure = (abs: number): boolean => {
           const line = buffer.getLine(abs)
-          if (!line || line.isWrapped) return false
+          if (!line) return false
           if (!line.translateToString(true).trim()) return false
           if (hasStamp(abs)) return true
           const marker = term.registerMarker(abs - current)
