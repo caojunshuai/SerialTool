@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 
-import { defaultRules } from './defaultRules'
+import { migrateRules } from './defaultRules'
 import { appendLabel, appendSuffix, errorText } from './format'
 import { invoke } from './ipc'
 import type {
@@ -111,9 +111,7 @@ export const useStore = create<AppStore>((set, get) => ({
         50_000,
         Math.max(1_000, settings.maxLines || fallbackSettings.maxLines),
       )
-      if (!settings.highlightRules || settings.highlightRules.length === 0) {
-        settings.highlightRules = defaultRules()
-      }
+      settings.highlightRules = migrateRules(settings.highlightRules)
       set({
         settings,
         // 老数据没有 interactive 字段，默认按交互式处理
