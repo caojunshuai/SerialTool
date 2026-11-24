@@ -70,7 +70,6 @@ pub async fn disconnect(state: State<'_, AppState>, session_id: u64) -> Result<(
             live.stop.store(true, Ordering::SeqCst);
             if let Ok(mut slot) = live.session.lock() {
                 if let Some(mut logger) = slot.take() {
-                    logger.write_line(&serial::now_ts(), "SYS", "--- 主动断开 ---");
                     logger.flush();
                 }
             }
@@ -128,7 +127,6 @@ pub async fn close_session(state: State<'_, AppState>, session_id: u64) -> Resul
             live.stop.store(true, Ordering::SeqCst);
             if let Ok(mut slot) = live.session.lock() {
                 if let Some(mut logger) = slot.take() {
-                    logger.write_line(&serial::now_ts(), "SYS", "--- 关闭会话 ---");
                     logger.flush();
                 }
             }
@@ -173,14 +171,8 @@ pub async fn start_recording(
                 raw_path: logger.raw_path.clone(),
             }
         } else {
-            let logger = SessionLogger::create(
-                &root,
-                &profile.name,
-                &profile.port_name,
-                profile.baud_rate,
-                &settings.log_mode,
-            )
-            .map_err(|err| format!("创建日志失败: {err}"))?;
+            let logger = SessionLogger::create(&root, &profile.port_name, &settings.log_mode)
+                .map_err(|err| format!("创建日志失败: {err}"))?;
             let info = RecordingInfo {
                 dir: logger.dir.clone(),
                 text_path: logger.text_path.clone(),
@@ -214,7 +206,6 @@ pub async fn stop_recording(
     let Some(mut logger) = slot.take() else {
         return Ok(None);
     };
-    logger.write_line(&serial::now_ts(), "SYS", "--- 停止录制 ---");
     logger.flush();
     Ok(Some(RecordingInfo {
         dir: logger.dir.clone(),
@@ -270,12 +261,6 @@ pub async fn send_input(
             }
         });
         let ts = serial::now_ts();
-        if let Ok(mut slot) = live.session.lock() {
-            if let Some(logger) = slot.as_mut() {
-                logger.write_line(&ts, "TX", &text);
-                logger.flush();
-            }
-        }
         TxPayload {
             session_id,
             line: LogLine {

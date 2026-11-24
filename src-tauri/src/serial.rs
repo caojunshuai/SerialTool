@@ -45,7 +45,7 @@ pub struct StatusEvent {
 }
 
 pub fn now_ts() -> String {
-    Local::now().format("%H:%M:%S%.3f").to_string()
+    Local::now().format("%Y-%m-%d %H:%M:%S%.3f").to_string()
 }
 
 pub enum ReaderHandle {
@@ -129,14 +129,8 @@ fn safe_component(value: &str) -> String {
 
 impl SessionLogger {
     /// 按端口聚合目录（sessions/COM6/），文件名用本次开始时间。
-    /// mode: text / raw / both
-    pub fn create(
-        root: &Path,
-        profile: &str,
-        port: &str,
-        baud: u32,
-        mode: &str,
-    ) -> std::io::Result<Self> {
+    /// mode: text / raw / both；文本日志只写「时间戳 + 收到的一行」。
+    pub fn create(root: &Path, port: &str, mode: &str) -> std::io::Result<Self> {
         let dir_path = root.join(safe_component(port));
         std::fs::create_dir_all(&dir_path)?;
         let base = Local::now().format("%Y%m%d-%H%M%S").to_string();
@@ -162,13 +156,7 @@ impl SessionLogger {
                     logger.raw_path = Some(raw_path.to_string_lossy().to_string());
                 }
                 if want_text {
-                    let mut text = BufWriter::new(File::create(&text_path)?);
-                    writeln!(text, "=== SerialTool session ===")?;
-                    writeln!(text, "profile: {profile}")?;
-                    writeln!(text, "port   : {port} @ {baud}")?;
-                    writeln!(text, "started: {}", Local::now().format("%Y-%m-%d %H:%M:%S"))?;
-                    writeln!(text, "==========================")?;
-                    logger.text = Some(text);
+                    logger.text = Some(BufWriter::new(File::create(&text_path)?));
                     logger.text_path = Some(text_path.to_string_lossy().to_string());
                 }
                 return Ok(logger);
@@ -184,9 +172,10 @@ impl SessionLogger {
         }
     }
 
-    pub fn write_line(&mut self, ts: &str, dir: &str, text: &str) {
+    /// 一行一条：`2026-11-24 21:01:25.000 <设备输出>`
+    pub fn write_line(&mut self, ts: &str, text: &str) {
         if let Some(writer) = self.text.as_mut() {
-            let _ = writeln!(writer, "[{ts}] {dir} {text}");
+            let _ = writeln!(writer, "{ts} {text}");
         }
     }
 
@@ -487,10 +476,13 @@ fn spawn_reader(
                             splitter.push(&text, &mut raw_lines);
                             for raw in raw_lines {
                                 let clean = strip_ansi(&raw);
+                                if clean.trim().is_empty() {
+                                    continue;
+                                }
                                 let ts = now_ts();
                                 if let Ok(mut slot) = session.lock() {
                                     if let Some(logger) = slot.as_mut() {
-                                        logger.write_line(&ts, "RX", &clean);
+                                        logger.write_line(&ts, &clean);
                                     }
                                 }
                             }
@@ -531,12 +523,12 @@ fn spawn_reader(
                 terminal_text.push_str(&rest);
                 for raw in rest.split('\n') {
                     let clean = strip_ansi(raw.trim_end_matches('\r'));
-                    if clean.is_empty() {
+                    if clean.trim().is_empty() {
                         continue;
                     }
                     if let Ok(mut slot) = session.lock() {
                         if let Some(logger) = slot.as_mut() {
-                            logger.write_line(&now_ts(), "RX", &clean);
+                            logger.write_line(&now_ts(), &clean);
                         }
                     }
                 }
@@ -544,7 +536,6 @@ fn spawn_reader(
             // 读线程结束（拔线/断开）：收尾并关闭日志文件，避免"看起来还在录制"
             if let Ok(mut slot) = session.lock() {
                 if let Some(mut logger) = slot.take() {
-                    logger.write_line(&now_ts(), "SYS", "--- 连接关闭 ---");
                     logger.flush();
                 }
             }
@@ -565,3 +556,4 @@ fn spawn_reader(
         eprintln!("启动串口接收线程失败: {err}");
     }
 }
+
