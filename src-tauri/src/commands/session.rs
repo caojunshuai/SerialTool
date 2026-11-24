@@ -152,7 +152,7 @@ pub async fn start_recording(
 ) -> Result<RecordingInfo, String> {
     let mut inner = state.inner.lock().unwrap();
     let settings = inner.settings.clone();
-    let root = state.paths.sessions_dir.clone();
+    let root = state.paths.record_dir.clone();
     let record = inner
         .sessions
         .get_mut(&session_id)

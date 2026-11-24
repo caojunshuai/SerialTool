@@ -7,7 +7,8 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
 pub struct AppPaths {
-    pub sessions_dir: PathBuf,
+    /// 会话录制目录：默认是「当前启动目录/record」
+    pub record_dir: PathBuf,
     pub settings_file: PathBuf,
     pub profiles_file: PathBuf,
     pub macros_file: PathBuf,
@@ -17,13 +18,22 @@ impl AppPaths {
     pub fn resolve(app: &AppHandle) -> tauri::Result<Self> {
         let data_dir = app.path().app_data_dir()?;
         let _ = fs::create_dir_all(&data_dir);
-        let sessions_dir = data_dir.join("sessions");
-        let _ = fs::create_dir_all(&sessions_dir);
+        // 启动目录（双击 exe / 命令行所在目录）；取不到时退回 exe 所在目录
+        let base = std::env::current_dir()
+            .ok()
+            .or_else(|| {
+                std::env::current_exe()
+                    .ok()
+                    .and_then(|path| path.parent().map(|dir| dir.to_path_buf()))
+            })
+            .unwrap_or_else(|| data_dir.clone());
+        let record_dir = base.join("record");
+        let _ = fs::create_dir_all(&record_dir);
         Ok(Self {
             settings_file: data_dir.join("settings.json"),
             profiles_file: data_dir.join("profiles.json"),
             macros_file: data_dir.join("macros.json"),
-            sessions_dir,
+            record_dir,
         })
     }
 }
