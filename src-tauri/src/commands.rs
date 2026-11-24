@@ -16,13 +16,13 @@ pub struct Bootstrap {
 }
 
 #[tauri::command]
-pub fn bootstrap(state: State<'_, AppState>) -> Bootstrap {
+pub async fn bootstrap(state: State<'_, AppState>) -> Result<Bootstrap, String> {
     let inner = state.inner.lock().unwrap();
-    Bootstrap {
+    Ok(Bootstrap {
         settings: inner.settings.clone(),
         profiles: inner.profiles.clone(),
         macros: inner.macros.clone(),
-    }
+    })
 }
 
 #[derive(Serialize, Clone)]
@@ -35,7 +35,7 @@ pub struct PortInfo {
 }
 
 #[tauri::command]
-pub fn list_ports() -> Vec<PortInfo> {
+pub async fn list_ports() -> Vec<PortInfo> {
     let mut ports = vec![PortInfo {
         port_name: crate::demo::DEMO_PORT.into(),
         label: "演示设备（模拟 Linux 终端）".into(),
@@ -97,7 +97,7 @@ pub struct ConnectInfo {
 }
 
 #[tauri::command]
-pub fn connect(
+pub async fn connect(
     app: AppHandle,
     state: State<'_, AppState>,
     profile: Profile,
@@ -122,7 +122,7 @@ pub fn connect(
 }
 
 #[tauri::command]
-pub fn disconnect(state: State<'_, AppState>) -> Result<(), String> {
+pub async fn disconnect(state: State<'_, AppState>) -> Result<(), String> {
     let mut inner = state.inner.lock().unwrap();
     if let Some(conn) = inner.connection.take() {
         conn.stop.store(true, Ordering::SeqCst);
@@ -138,7 +138,7 @@ pub fn disconnect(state: State<'_, AppState>) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn send_input(
+pub async fn send_input(
     app: AppHandle,
     state: State<'_, AppState>,
     data: String,
@@ -200,7 +200,7 @@ pub fn send_input(
 }
 
 #[tauri::command]
-pub fn set_lines(
+pub async fn set_lines(
     state: State<'_, AppState>,
     dtr: Option<bool>,
     rts: Option<bool>,
@@ -233,9 +233,9 @@ pub struct StatusInfo {
 }
 
 #[tauri::command]
-pub fn get_status(state: State<'_, AppState>) -> StatusInfo {
+pub async fn get_status(state: State<'_, AppState>) -> Result<StatusInfo, String> {
     let inner = state.inner.lock().unwrap();
-    match &inner.connection {
+    Ok(match &inner.connection {
         Some(conn) => StatusInfo {
             connected: true,
             port_name: Some(conn.port_name.clone()),
@@ -256,11 +256,11 @@ pub fn get_status(state: State<'_, AppState>) -> StatusInfo {
             tx_bytes: 0,
             session_dir: None,
         },
-    }
+    })
 }
 
 #[tauri::command]
-pub fn save_settings(state: State<'_, AppState>, settings: Settings) -> Result<(), String> {
+pub async fn save_settings(state: State<'_, AppState>, settings: Settings) -> Result<(), String> {
     storage::save_json(&state.paths.settings_file, &settings).map_err(|e| e.to_string())?;
     if let Ok(mut inner) = state.inner.lock() {
         inner.settings = settings;
@@ -269,7 +269,7 @@ pub fn save_settings(state: State<'_, AppState>, settings: Settings) -> Result<(
 }
 
 #[tauri::command]
-pub fn upsert_profile(
+pub async fn upsert_profile(
     state: State<'_, AppState>,
     profile: Profile,
 ) -> Result<Vec<Profile>, String> {
@@ -285,7 +285,7 @@ pub fn upsert_profile(
 }
 
 #[tauri::command]
-pub fn delete_profile(state: State<'_, AppState>, id: String) -> Result<Vec<Profile>, String> {
+pub async fn delete_profile(state: State<'_, AppState>, id: String) -> Result<Vec<Profile>, String> {
     let mut inner = state.inner.lock().unwrap();
     let list: Vec<Profile> = inner
         .profiles
@@ -299,7 +299,7 @@ pub fn delete_profile(state: State<'_, AppState>, id: String) -> Result<Vec<Prof
 }
 
 #[tauri::command]
-pub fn upsert_macro(state: State<'_, AppState>, macro_item: Macro) -> Result<Vec<Macro>, String> {
+pub async fn upsert_macro(state: State<'_, AppState>, macro_item: Macro) -> Result<Vec<Macro>, String> {
     let mut inner = state.inner.lock().unwrap();
     let mut list = inner.macros.clone();
     match list.iter_mut().find(|item| item.id == macro_item.id) {
@@ -312,7 +312,7 @@ pub fn upsert_macro(state: State<'_, AppState>, macro_item: Macro) -> Result<Vec
 }
 
 #[tauri::command]
-pub fn delete_macro(state: State<'_, AppState>, id: String) -> Result<Vec<Macro>, String> {
+pub async fn delete_macro(state: State<'_, AppState>, id: String) -> Result<Vec<Macro>, String> {
     let mut inner = state.inner.lock().unwrap();
     let list: Vec<Macro> = inner
         .macros
@@ -326,7 +326,7 @@ pub fn delete_macro(state: State<'_, AppState>, id: String) -> Result<Vec<Macro>
 }
 
 #[tauri::command]
-pub fn reveal_session_dir(path: String) -> Result<(), String> {
+pub async fn reveal_session_dir(path: String) -> Result<(), String> {
     std::process::Command::new("explorer")
         .arg(&path)
         .spawn()

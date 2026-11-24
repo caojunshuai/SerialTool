@@ -381,7 +381,7 @@ pub fn open_connection(
         .stop_bits(stop_bits(&profile.stop_bits))
         .parity(parity(&profile.parity))
         .flow_control(flow_control(&profile.flow_control))
-        .timeout(Duration::from_millis(50))
+        .timeout(Duration::from_millis(8))
         .open()
         .map_err(|err| format!("无法打开 {}: {err}", profile.port_name))?;
 
@@ -448,7 +448,7 @@ fn spawn_reader(
                 }
                 let read = reader.read(&mut buf);
                 match read {
-                    Ok(0) => std::thread::sleep(Duration::from_millis(15)),
+                    Ok(0) => std::thread::sleep(Duration::from_millis(5)),
                     Ok(n) => {
                         let bytes = &buf[..n];
                         counters.rx.fetch_add(n as u64, Ordering::Relaxed);
@@ -491,7 +491,7 @@ fn spawn_reader(
                     }
                 }
 
-                if last_emit.elapsed() >= Duration::from_millis(40) {
+                if last_emit.elapsed() >= Duration::from_millis(8) {
                     flush(&mut terminal_text);
                     if let Ok(mut slot) = session.lock() {
                         if let Some(logger) = slot.as_mut() {

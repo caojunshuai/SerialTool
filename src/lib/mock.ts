@@ -282,7 +282,6 @@ export async function mockInvoke<T>(
   cmd: string,
   args: Record<string, unknown> = {},
 ): Promise<T> {
-  await new Promise((resolve) => setTimeout(resolve, 25))
   switch (cmd) {
     case 'bootstrap':
       return { settings: db.settings, profiles: db.profiles, macros: db.macros } as T
