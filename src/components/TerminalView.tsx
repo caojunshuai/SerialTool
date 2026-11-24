@@ -55,8 +55,8 @@ const FONT_FAMILY =
 
 const ALT_ON = /\x1b\[\?(?:1049|1047|47)h/
 const ALT_OFF = /\x1b\[\?(?:1049|1047|47)l/
-/** 光标定位 / 清屏：说明对端是屏幕程序（例如不走 alt screen 的 top） */
-const SCREEN_SEQ = /\x1b\[[0-9;]*[HfJ]/
+/** 光标定位（HVP）：走全屏刷新的程序会用到，例如不走 alt screen 的 top */
+const SCREEN_SEQ = /\x1b\[[0-9;]*H/
 /** 屏幕程序退出后回到 shell 提示符，恢复高亮与时间戳 */
 const PROMPT_TAIL =
   /(?:^|[\r\n])[^\r\n]{0,80}(?:[#$>]\s?|login:\s*|Password:\s*)$/
@@ -109,10 +109,13 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
     /** stampsRef 里已经失效（滚出缓冲区）的前缀长度 */
     const stampHeadRef = useRef(0)
     const lastStampLineRef = useRef(-1)
+    /** alt screen 没有回滚，按屏幕行号直接存时间戳 */
+    const altStampsRef = useRef<string[]>([])
+    const altActiveRef = useRef(false)
     const timestampsRef = useRef(props.timestamps)
     const measureRef = useRef<() => void>(() => {})
     const paintRef = useRef<() => void>(() => {})
-    const syncRef = useRef<(forceCurrent?: boolean) => void>(() => {})
+    const syncRef = useRef<() => void>(() => {})
 
     const enhanceRef = useRef(props.enhance)
     const rulesRef = useRef<CompiledRule[]>([])
@@ -312,18 +315,28 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
         })
       }
 
+      const setCell = (cell: HTMLDivElement | undefined, text: string) => {
+        if (cell && cell.textContent !== text) cell.textContent = text
+      }
+
       const paint = () => {
         const body = gutterBodyRef.current
         const cells = gutterCellsRef.current
         if (!body) return
-        const buffer = term.buffer.active
-        const visible =
-          timestampsRef.current && buffer.type === 'normal' && !screenRef.current
-        if (!visible) {
+        if (!timestampsRef.current) {
           body.style.visibility = 'hidden'
           return
         }
         body.style.visibility = 'visible'
+        const buffer = term.buffer.active
+        const rows = Math.min(cells.length, term.rows)
+
+        // alt screen 没有回滚，行号就是屏幕行号
+        if (buffer.type === 'alternate') {
+          const texts = altStampsRef.current
+          for (let y = 0; y < rows; y += 1) setCell(cells[y], texts[y] ?? '')
+          return
+        }
 
         const stamps = stampsRef.current
         let head = stampHeadRef.current
@@ -343,7 +356,6 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
           else hi = mid
         }
         let cursor = lo
-        const rows = Math.min(cells.length, term.rows)
         for (let y = 0; y < rows; y += 1) {
           const abs = viewportY + y
           while (cursor < stamps.length && stamps[cursor].marker.line < abs) {
@@ -353,28 +365,61 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
             cursor < stamps.length && stamps[cursor].marker.line === abs
               ? stamps[cursor].text
               : ''
-          const cell = cells[y]
-          if (cell.textContent !== text) cell.textContent = text
+          setCell(cells[y], text)
         }
       }
 
-      const syncStamps = (forceCurrent = false) => {
+      const syncStamps = () => {
         const buffer = term.buffer.active
-        if (buffer.type !== 'normal' || screenRef.current) return
+        const rows = term.rows
+
+        // 全屏程序（top / vi）用 alt screen，同样要显示时间戳
+        if (buffer.type === 'alternate') {
+          if (!altActiveRef.current) {
+            altActiveRef.current = true
+            altStampsRef.current = []
+          }
+          const texts = altStampsRef.current
+          while (texts.length < rows) texts.push('')
+          if (texts.length > rows) texts.length = rows
+          const base = buffer.baseY
+          for (let y = 0; y < rows; y += 1) {
+            if (texts[y]) continue
+            const line = buffer.getLine(base + y)
+            if (!line || line.isWrapped) continue
+            if (!line.translateToString(true).trim()) continue
+            texts[y] = stampText()
+          }
+          paint()
+          return
+        }
+
+        if (altActiveRef.current) {
+          altActiveRef.current = false
+          altStampsRef.current = []
+        }
+
         const current = buffer.baseY + buffer.cursorY
-        let from = forceCurrent
-          ? current
-          : Math.max(lastStampLineRef.current + 1, 0)
-        if (from > current) from = current
+        let from = Math.max(lastStampLineRef.current + 1, 0)
+        let to = current
+        if (screenRef.current) {
+          // 不走 alt screen 的屏幕程序光标会乱跳（ED2 + 光标归位），
+          // 至少覆盖整个可见屏幕，避免首屏上半部分漏掉时间戳
+          const screenTop = buffer.viewportY
+          const screenBottom = screenTop + rows - 1
+          from = Math.max(Math.min(from, screenTop), 0)
+          to = Math.max(current, screenBottom)
+        }
+        if (from > to) from = to
         // 只有真正落过内容的行才推进游标：以 \r\n 结尾的块会把光标停在一个
         // 空行上，下一块的内容可能就写在这行，不能被跳过
-        let last = from - 1
+        let last = lastStampLineRef.current
         const stamps = stampsRef.current
-        for (let abs = from; abs <= current; abs += 1) {
+        for (let abs = from; abs <= to; abs += 1) {
           const line = buffer.getLine(abs)
           if (!line || line.isWrapped) continue
           if (!line.translateToString(true).trim()) continue
-          last = abs
+          if (abs > last) last = abs
           if (hasStamp(abs)) continue
           const marker = term.registerMarker(abs - current)
           if (!marker) continue
@@ -530,7 +575,7 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
           else onDone?.()
         }
 
-        return {
+        const handle: TerminalHandle = {
           write(text: string) {
             const term = termRef.current
             if (!term || !text) return
@@ -549,7 +594,7 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
                 enhancerRef.current.reset()
               }
               // 退出屏幕程序后当前行要补时间戳
-              term.write(text, () => syncRef.current(true))
+              term.write(text, () => syncRef.current())
               return
             }
 
@@ -566,6 +611,8 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
             stampsRef.current = []
             stampHeadRef.current = 0
             lastStampLineRef.current = -1
+            altStampsRef.current = []
+            altActiveRef.current = false
             enhancerRef.current.reset()
             altRef.current = false
             screenRef.current = false
@@ -617,6 +664,13 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
             searchRef.current?.clearDecorations()
           },
         }
+        if (import.meta.env.DEV) {
+          // 开发期调试钩子：往会话里注入原始输出，验证 alt screen / 时间戳
+          ;(window as unknown as Record<string, unknown>).__serialInject = (
+            text: string,
+          ) => handle.write(text)
+        }
+        return handle
       },
       [],
     )
