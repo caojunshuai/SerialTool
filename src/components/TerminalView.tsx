@@ -78,6 +78,9 @@ const STAMP_GAP = 10
 const STAMP_COLOR_DARK = '#8b9db4'
 const STAMP_COLOR_LIGHT = '#6b7280'
 
+/** 自绘滚动条：thumb 最小高度，否则几十万行回滚区里会缩成一条线 */
+const SCROLLBAR_MIN_THUMB = 28
+
 /** 深色终端：One Half Dark */
 const DARK_TERMINAL_THEME = {
   background: '#282c34',
@@ -211,6 +214,11 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
     const measureRef = useRef<() => void>(() => {})
     const paintRef = useRef<() => void>(() => {})
     const syncRef = useRef<() => void>(() => {})
+
+    /** 自绘滚动条：原生 thumb 在超大回滚区里只剩几个像素 */
+    const scrollTrackRef = useRef<HTMLDivElement>(null)
+    const scrollThumbRef = useRef<HTMLDivElement>(null)
+    const scrollTrackHRef = useRef(0)
 
     const enhanceRef = useRef(props.enhance)
     const fontFamilyRef = useRef(
@@ -420,6 +428,7 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
       }
 
       const measure = () => {
+        scrollTrackHRef.current = scrollTrackRef.current?.clientHeight ?? 0
         const gutter = gutterRef.current
         const body = gutterBodyRef.current
         if (!gutter || !body) return
@@ -481,6 +490,116 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
         if (cell && cell.textContent !== text) cell.textContent = text
       }
 
+      /* ---------------- 自绘滚动条 ---------------- */
+
+      let scrollbarVisible = false
+      let thumbHeight = -1
+      let thumbTop = -1
+
+      const updateScrollbar = () => {
+        const track = scrollTrackRef.current
+        const thumb = scrollThumbRef.current
+        if (!track || !thumb) return
+        const buffer = term.buffer.active
+        const rows = term.rows
+        const trackH = scrollTrackHRef.current
+        const visible =
+          buffer.type !== 'alternate' && buffer.baseY > 0 && trackH > 0
+        if (visible !== scrollbarVisible) {
+          track.style.visibility = visible ? 'visible' : 'hidden'
+          scrollbarVisible = visible
+        }
+        if (!visible) return
+        const height = Math.max(
+          SCROLLBAR_MIN_THUMB,
+          Math.round((trackH * rows) / (buffer.baseY + rows)),
+        )
+        const maxTop = trackH - height
+        const top = Math.round(
+          (maxTop * buffer.viewportY) / Math.max(1, buffer.baseY),
+        )
+        if (height !== thumbHeight) {
+          thumb.style.height = `${height}px`
+          thumbHeight = height
+        }
+        if (top !== thumbTop) {
+          thumb.style.top = `${top}px`
+          thumbTop = top
+        }
+      }
+
+      let scrollDrag: {
+        pointerId: number
+        startY: number
+        startLine: number
+        baseY: number
+        maxTop: number
+      } | null = null
+
+      const onScrollbarDown = (event: PointerEvent) => {
+        const track = scrollTrackRef.current
+        const thumb = scrollThumbRef.current
+        if (!track || !thumb || event.button !== 0) return
+        const buffer = term.buffer.active
+        if (buffer.type === 'alternate' || buffer.baseY <= 0) return
+        const maxTop = Math.max(
+          0,
+          scrollTrackHRef.current - thumb.offsetHeight,
+        )
+        if (maxTop <= 0) return
+        event.preventDefault()
+        // 点轨道空白处直接跳到对应位置（按 thumb 中心对齐）
+        if (!thumb.contains(event.target as Node)) {
+          const rect = track.getBoundingClientRect()
+          const center = event.clientY - rect.top - thumb.offsetHeight / 2
+          const ratio = Math.min(1, Math.max(0, center / maxTop))
+          term.scrollToLine(Math.round(ratio * buffer.baseY))
+          updateScrollbar()
+        }
+        track.setPointerCapture(event.pointerId)
+        scrollDrag = {
+          pointerId: event.pointerId,
+          startY: event.clientY,
+          startLine: term.buffer.active.viewportY,
+          baseY: buffer.baseY,
+          maxTop,
+        }
+      }
+
+      const onScrollbarMove = (event: PointerEvent) => {
+        if (!scrollDrag || event.pointerId !== scrollDrag.pointerId) return
+        const drag = scrollDrag
+        const delta = event.clientY - drag.startY
+        const line =
+          drag.startLine + Math.round((delta / drag.maxTop) * drag.baseY)
+        term.scrollToLine(Math.max(0, Math.min(drag.baseY, line)))
+        updateScrollbar()
+      }
+
+      const onScrollbarUp = (event: PointerEvent) => {
+        if (!scrollDrag || event.pointerId !== scrollDrag.pointerId) return
+        scrollDrag = null
+        const track = scrollTrackRef.current
+        if (track?.hasPointerCapture(event.pointerId)) {
+          track.releasePointerCapture(event.pointerId)
+        }
+      }
+
+      const onScrollbarWheel = (event: WheelEvent) => {
+        event.preventDefault()
+        term.scrollLines(event.deltaY > 0 ? 3 : -3)
+        updateScrollbar()
+      }
+
+      const scrollTrack = scrollTrackRef.current
+      scrollTrack?.addEventListener('pointerdown', onScrollbarDown)
+      scrollTrack?.addEventListener('pointermove', onScrollbarMove)
+      scrollTrack?.addEventListener('pointerup', onScrollbarUp)
+      scrollTrack?.addEventListener('pointercancel', onScrollbarUp)
+      scrollTrack?.addEventListener('wheel', onScrollbarWheel, {
+        passive: false,
+      })
+
       const paint = () => {
         // 已接收行数只增不减；回滚标志看正常缓冲区的顶部是否已顶到底
         const normal = term.buffer.normal
@@ -497,6 +616,8 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
           lastRolledRef.current = rolled
           onLinesRef.current?.(lines, rolled)
         }
+
+        updateScrollbar()
 
         const body = gutterBodyRef.current
         const cells = gutterCellsRef.current
@@ -678,6 +799,13 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
         scrollSub.dispose()
         resizeSub.dispose()
         observer.disconnect()
+        scrollTrack?.removeEventListener('pointerdown', onScrollbarDown)
+        scrollTrack?.removeEventListener('pointermove', onScrollbarMove)
+        scrollTrack?.removeEventListener('pointerup', onScrollbarUp)
+        scrollTrack?.removeEventListener('pointercancel', onScrollbarUp)
+        scrollTrack?.removeEventListener('wheel', onScrollbarWheel)
+        scrollTrackHRef.current = 0
+        scrollDrag = null
         stampsRef.current = []
         stampHeadRef.current = 0
         gutterCellsRef.current = []
@@ -936,7 +1064,7 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
     )
 
     return (
-      <div className="flex h-full w-full overflow-hidden bg-term px-1 pt-1">
+      <div className="relative flex h-full w-full overflow-hidden bg-term pl-1 pr-2 pt-1">
         <div
           ref={gutterRef}
           aria-hidden
@@ -945,6 +1073,17 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
           <div ref={gutterBodyRef} className="absolute left-0 right-0 top-0" />
         </div>
         <div ref={hostRef} className="h-full min-w-0 flex-1" />
+        <div
+          ref={scrollTrackRef}
+          title="拖动查看历史日志"
+          className="absolute bottom-1 right-[2px] top-1 w-[6px] cursor-pointer select-none rounded-full hover:bg-hover-soft"
+          style={{ visibility: 'hidden' }}
+        >
+          <div
+            ref={scrollThumbRef}
+            className="absolute left-0 right-0 rounded-full bg-[var(--s-scrollbar)] hover:bg-[var(--s-scrollbar-hover)]"
+          />
+        </div>
       </div>
     )
   },

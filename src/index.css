@@ -232,6 +232,13 @@ body {
 
 .xterm .xterm-viewport {
   background-color: transparent !important;
+  /* 终端改用自绘滚动条：几十万行缓冲下原生 thumb 会被压成几个像素 */
+  scrollbar-width: none;
+}
+
+.xterm .xterm-viewport::-webkit-scrollbar {
+  width: 0;
+  height: 0;
 }
 
 .xterm {
