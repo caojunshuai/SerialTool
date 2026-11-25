@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import {
   Loader2,
   Pencil,
@@ -13,7 +14,7 @@ import {
 import { appendLabel } from '../lib/format'
 import { useStore } from '../lib/store'
 import type { Macro, Parity, Profile, SessionMeta } from '../lib/types'
-import { Badge, cx, EmptyHint, IconButton } from './ui'
+import { Badge, ConfirmDialog, cx, EmptyHint, IconButton } from './ui'
 
 function parityLetter(parity: Parity): string {
   return (
@@ -64,12 +65,13 @@ function SectionHeader({
 function ProfileCard({
   profile,
   onEdit,
+  onDelete,
 }: {
   profile: Profile
   onEdit: () => void
+  onDelete: () => void
 }) {
   const openProfile = useStore((s) => s.openProfile)
-  const deleteProfile = useStore((s) => s.deleteProfile)
   const sessions = useStore((s) => s.sessions)
   const connecting = useStore((s) =>
     s.connectingProfileIds.includes(profile.id),
@@ -120,9 +122,7 @@ function ProfileCard({
           title="删除"
           onClick={(event) => {
             event.stopPropagation()
-            if (window.confirm(`删除连接配置「${profile.name}」？`)) {
-              void deleteProfile(profile.id)
-            }
+            onDelete()
           }}
           className="h-6 w-6 hover:text-red-300"
         >
@@ -145,9 +145,16 @@ function statusDot(session: SessionMeta | undefined, connecting: boolean) {
   return null
 }
 
-function MacroCard({ macro, onEdit }: { macro: Macro; onEdit: () => void }) {
+function MacroCard({
+  macro,
+  onEdit,
+  onDelete,
+}: {
+  macro: Macro
+  onEdit: () => void
+  onDelete: () => void
+}) {
   const sendMacro = useStore((s) => s.sendMacro)
-  const deleteMacro = useStore((s) => s.deleteMacro)
   const loopingId = useStore((s) => s.loopingMacroId)
   const setLooping = useStore((s) => s.setLooping)
   const hasActive = useStore((s) => s.activeSessionId !== null)
@@ -207,9 +214,7 @@ function MacroCard({ macro, onEdit }: { macro: Macro; onEdit: () => void }) {
           title="删除"
           onClick={(event) => {
             event.stopPropagation()
-            if (window.confirm(`删除快捷命令「${macro.name}」？`)) {
-              void deleteMacro(macro.id)
-            }
+            onDelete()
           }}
           className="h-6 w-6 hover:text-red-300"
         >
@@ -219,6 +224,10 @@ function MacroCard({ macro, onEdit }: { macro: Macro; onEdit: () => void }) {
     </div>
   )
 }
+
+type PendingDelete =
+  | { kind: 'profile'; profile: Profile }
+  | { kind: 'macro'; macro: Macro }
 
 export function Sidebar({
   width,
@@ -233,6 +242,19 @@ export function Sidebar({
 }) {
   const profiles = useStore((s) => s.profiles)
   const macros = useStore((s) => s.macros)
+  const deleteProfile = useStore((s) => s.deleteProfile)
+  const deleteMacro = useStore((s) => s.deleteMacro)
+  const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null)
+
+  const confirmDelete = () => {
+    if (!pendingDelete) return
+    if (pendingDelete.kind === 'profile') {
+      void deleteProfile(pendingDelete.profile.id)
+    } else {
+      void deleteMacro(pendingDelete.macro.id)
+    }
+    setPendingDelete(null)
+  }
 
   return (
     <aside
@@ -271,6 +293,7 @@ export function Sidebar({
               key={profile.id}
               profile={profile}
               onEdit={() => onEditProfile(profile)}
+              onDelete={() => setPendingDelete({ kind: 'profile', profile })}
             />
           ))
         )}
@@ -295,10 +318,28 @@ export function Sidebar({
               key={macro.id}
               macro={macro}
               onEdit={() => onEditMacro(macro)}
+              onDelete={() => setPendingDelete({ kind: 'macro', macro })}
             />
           ))
         )}
       </div>
+
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title={
+          pendingDelete?.kind === 'macro' ? '删除快捷命令' : '删除连接配置'
+        }
+        description={
+          pendingDelete?.kind === 'macro'
+            ? `「${pendingDelete.macro.name}」将被删除，此操作无法撤销。`
+            : pendingDelete?.kind === 'profile'
+              ? `「${pendingDelete.profile.name}」将被删除，此操作无法撤销。`
+              : ''
+        }
+        confirmText="删除"
+        onConfirm={confirmDelete}
+        onClose={() => setPendingDelete(null)}
+      />
     </aside>
   )
 }

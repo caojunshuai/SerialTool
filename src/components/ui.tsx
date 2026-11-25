@@ -436,6 +436,46 @@ export function Modal({
   )
 }
 
+/** 应用内确认框，替代原生 window.confirm（原生弹窗样式割裂且返回值不可靠） */
+export function ConfirmDialog({
+  open,
+  title,
+  description,
+  confirmText = '确定',
+  cancelText = '取消',
+  tone = 'danger',
+  onConfirm,
+  onClose,
+}: {
+  open: boolean
+  title: string
+  description: ReactNode
+  confirmText?: string
+  cancelText?: string
+  tone?: 'danger' | 'primary'
+  onConfirm: () => void
+  onClose: () => void
+}) {
+  return (
+    <Modal
+      open={open}
+      title={title}
+      onClose={onClose}
+      width={400}
+      footer={
+        <>
+          <Button onClick={onClose}>{cancelText}</Button>
+          <Button variant={tone} onClick={onConfirm}>
+            {confirmText}
+          </Button>
+        </>
+      }
+    >
+      <p className="text-xs leading-relaxed text-zinc-300">{description}</p>
+    </Modal>
+  )
+}
+
 export function Badge({
   children,
   tone = 'zinc',
