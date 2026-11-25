@@ -255,3 +255,14 @@ body {
 .xterm {
   padding: 8px 4px 8px 10px;
 }
+
+/*
+ * xterm 5.5 的 DOM 渲染器除行内选中背景外，还有一层绝对定位的选区覆盖层：
+ * 它只在选区变化时按当时的视口行号定位，滚动后不会跟随，会留下色块。
+ * 行内背景按单元格绘制、随滚动重绘，隐藏覆盖层即可（代价是选中行尾的
+ * 空白区域不再着色）。
+ */
+.xterm .xterm-selection {
+  display: none !important;
+}
+
