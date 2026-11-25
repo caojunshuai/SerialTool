@@ -12,7 +12,7 @@ import {
   type CompiledRule,
 } from '../lib/enhance'
 import { DEFAULT_FONT_FAMILY } from '../lib/fonts'
-import type { HighlightRule } from '../lib/types'
+import type { HighlightRule, ThemeMode } from '../lib/types'
 
 export interface SearchResult {
   index: number
@@ -43,6 +43,7 @@ interface TerminalViewProps {
   fontSize: number
   fontFamily: string
   scrollback: number
+  theme: ThemeMode
   enhance: boolean
   timestamps: boolean
   rules: HighlightRule[]
@@ -67,15 +68,75 @@ const TAIL_IDLE_MS = 20
 /** 时间戳列：[HH:MM:SS.mmm] */
 const STAMP_CHARS = 14
 const STAMP_GAP = 10
-const STAMP_COLOR = '#8b9db4'
+const STAMP_COLOR_DARK = '#8b9db4'
+const STAMP_COLOR_LIGHT = '#6b7280'
 
-const SEARCH_DECORATIONS = {
+/** 深色终端：One Half Dark */
+const DARK_TERMINAL_THEME = {
+  background: '#282c34',
+  foreground: '#dcdfe4',
+  cursor: '#61afef',
+  cursorAccent: '#282c34',
+  selectionBackground: 'rgba(97, 175, 239, 0.3)',
+  black: '#282c34',
+  red: '#e06c75',
+  green: '#98c379',
+  yellow: '#e5c07b',
+  blue: '#61afef',
+  magenta: '#c678dd',
+  cyan: '#56b6c2',
+  white: '#dcdfe4',
+  brightBlack: '#5c6370',
+  brightRed: '#e06c75',
+  brightGreen: '#98c379',
+  brightYellow: '#e5c07b',
+  brightBlue: '#61afef',
+  brightMagenta: '#c678dd',
+  brightCyan: '#56b6c2',
+  brightWhite: '#ffffff',
+}
+
+/** 浅色终端：One Half Light；ANSI 白色映射成深灰，避免浅底上不可见 */
+const LIGHT_TERMINAL_THEME = {
+  background: '#fafafa',
+  foreground: '#383a42',
+  cursor: '#0184bc',
+  cursorAccent: '#fafafa',
+  selectionBackground: 'rgba(1, 132, 188, 0.22)',
+  black: '#1f2328',
+  red: '#c23b3f',
+  green: '#3f8f4f',
+  yellow: '#8a6400',
+  blue: '#0b6e99',
+  magenta: '#8a3d99',
+  cyan: '#0b7d8f',
+  white: '#5f6672',
+  brightBlack: '#5f6672',
+  brightRed: '#e45649',
+  brightGreen: '#50a14f',
+  brightYellow: '#c18401',
+  brightBlue: '#0184bc',
+  brightMagenta: '#a626a4',
+  brightCyan: '#0997b3',
+  brightWhite: '#24272e',
+}
+
+const SEARCH_DECORATIONS_DARK = {
   matchBackground: '#4a3c00',
   matchBorder: '#a16207',
   matchOverviewRuler: '#facc15',
   activeMatchBackground: '#a16207',
   activeMatchBorder: '#fde047',
   activeMatchColorOverviewRuler: '#fbbf24',
+}
+
+const SEARCH_DECORATIONS_LIGHT = {
+  matchBackground: '#ffe9a8',
+  matchBorder: '#d9a300',
+  matchOverviewRuler: '#c18401',
+  activeMatchBackground: '#f6c945',
+  activeMatchBorder: '#a16207',
+  activeMatchColorOverviewRuler: '#b7791f',
 }
 
 interface LineStamp {
@@ -123,6 +184,13 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
     const altStampsRef = useRef<string[]>([])
     const altActiveRef = useRef(false)
     const timestampsRef = useRef(props.timestamps)
+    const lightTerm = props.theme === 'light'
+    const stampColorRef = useRef(
+      lightTerm ? STAMP_COLOR_LIGHT : STAMP_COLOR_DARK,
+    )
+    const searchDecorationsRef = useRef(
+      lightTerm ? SEARCH_DECORATIONS_LIGHT : SEARCH_DECORATIONS_DARK,
+    )
     const measureRef = useRef<() => void>(() => {})
     const paintRef = useRef<() => void>(() => {})
     const syncRef = useRef<() => void>(() => {})
@@ -150,8 +218,25 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
       localEchoRef.current = props.localEcho
     }, [props.localEcho])
     useEffect(() => {
-      rulesRef.current = compileRules(props.rules)
-    }, [props.rules])
+      rulesRef.current = compileRules(props.rules, !lightTerm)
+    }, [props.rules, lightTerm])
+    useEffect(() => {
+      const light = props.theme === 'light'
+      stampColorRef.current = light ? STAMP_COLOR_LIGHT : STAMP_COLOR_DARK
+      searchDecorationsRef.current = light
+        ? SEARCH_DECORATIONS_LIGHT
+        : SEARCH_DECORATIONS_DARK
+      gutterCellsRef.current.forEach((cell) => {
+        cell.style.color = stampColorRef.current
+      })
+      const term = termRef.current
+      if (term) {
+        term.options.theme = light
+          ? LIGHT_TERMINAL_THEME
+          : DARK_TERMINAL_THEME
+        term.refresh(0, term.rows - 1)
+      }
+    }, [props.theme])
     useEffect(() => {
       // 关闭增强前把暂存的行尾先吐出去，避免丢字
       const pending = enhancerRef.current.takeTail([])
@@ -228,29 +313,7 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
         convertEol: false,
         disableStdin: props.readOnly,
         allowProposedApi: true,
-        theme: {
-          background: '#282c34',
-          foreground: '#dcdfe4',
-          cursor: '#61afef',
-          cursorAccent: '#282c34',
-          selectionBackground: 'rgba(97, 175, 239, 0.3)',
-          black: '#282c34',
-          red: '#e06c75',
-          green: '#98c379',
-          yellow: '#e5c07b',
-          blue: '#61afef',
-          magenta: '#c678dd',
-          cyan: '#56b6c2',
-          white: '#dcdfe4',
-          brightBlack: '#5c6370',
-          brightRed: '#e06c75',
-          brightGreen: '#98c379',
-          brightYellow: '#e5c07b',
-          brightBlue: '#61afef',
-          brightMagenta: '#c678dd',
-          brightCyan: '#56b6c2',
-          brightWhite: '#ffffff',
-        },
+        theme: lightTerm ? LIGHT_TERMINAL_THEME : DARK_TERMINAL_THEME,
       })
       const fit = new FitAddon()
       term.loadAddon(fit)
@@ -371,7 +434,7 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
             cell.style.whiteSpace = 'nowrap'
             cell.style.textAlign = 'right'
             cell.style.paddingRight = '6px'
-            cell.style.color = STAMP_COLOR
+            cell.style.color = stampColorRef.current
             cell.style.userSelect = 'none'
             fragment.appendChild(cell)
             next.push(cell)
@@ -788,7 +851,7 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
             const options = {
               caseSensitive,
               incremental,
-              decorations: SEARCH_DECORATIONS,
+              decorations: searchDecorationsRef.current,
             }
             return backwards
               ? search.findPrevious(query, options)
@@ -812,7 +875,7 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
     )
 
     return (
-      <div className="flex h-full w-full overflow-hidden bg-[#282c34] px-1 pt-1">
+      <div className="flex h-full w-full overflow-hidden bg-term px-1 pt-1">
         <div
           ref={gutterRef}
           aria-hidden

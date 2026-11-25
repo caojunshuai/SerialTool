@@ -22,7 +22,7 @@ import {
 } from '../lib/fonts'
 import { invoke, isTauri } from '../lib/ipc'
 import { useStore } from '../lib/store'
-import type { HighlightRule, LogMode } from '../lib/types'
+import type { HighlightRule, LogMode, ThemeMode } from '../lib/types'
 import {
   Button,
   cx,
@@ -136,7 +136,7 @@ export function SettingsModal({
         </Button>
       }
     >
-      <nav className="flex w-[176px] shrink-0 flex-col gap-0.5 border-r border-white/10 bg-black/15 p-2">
+      <nav className="flex w-[176px] shrink-0 flex-col gap-0.5 border-r border-line bg-subtle p-2">
         {TABS.map((item) => {
           const active = tab === item.id
           const Icon = item.icon
@@ -149,7 +149,7 @@ export function SettingsModal({
                 'flex h-9 items-center gap-2 rounded-md px-2.5 text-left text-xs transition-colors',
                 active
                   ? 'bg-emerald-500/10 font-medium text-emerald-300'
-                  : 'text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200',
+                  : 'text-zinc-400 hover:bg-hover hover:text-zinc-200',
               )}
             >
               <Icon
@@ -168,6 +168,20 @@ export function SettingsModal({
       <div className="min-w-0 flex-1 overflow-y-auto px-5 py-4">
         {tab === 'appearance' && (
           <div className="space-y-4">
+            <Field label="主题" className="max-w-[240px]">
+              <Select
+                value={settings.theme}
+                onChange={(value) =>
+                  updateSettings({ theme: value as ThemeMode })
+                }
+                options={[
+                  { value: 'dark', label: '深色' },
+                  { value: 'light', label: '浅色' },
+                  { value: 'mixed', label: '浅色 + 深色终端' },
+                ]}
+                className="w-full"
+              />
+            </Field>
             <Toggle
               checked={settings.timestamps}
               onChange={(value) => updateSettings({ timestamps: value })}
@@ -325,10 +339,10 @@ export function SettingsModal({
                   <div
                     key={rule.id}
                     className={cx(
-                      'rounded-lg border bg-black/20 p-2 transition-colors',
+                      'rounded-lg border bg-subtle p-2 transition-colors',
                       rule.enabled
-                        ? 'border-white/10'
-                        : 'border-white/5 opacity-60',
+                        ? 'border-line'
+                        : 'border-line-soft opacity-60',
                     )}
                   >
                     <div className="flex items-center gap-2">
@@ -349,7 +363,7 @@ export function SettingsModal({
                         onChange={(event) =>
                           patchRule(rule.id, { color: event.target.value })
                         }
-                        className="h-6 w-8 cursor-pointer rounded border border-white/10 bg-transparent p-0"
+                        className="h-6 w-8 cursor-pointer rounded border border-line bg-transparent p-0"
                         title="颜色"
                       />
                       <Input

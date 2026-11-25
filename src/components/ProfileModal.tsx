@@ -188,7 +188,7 @@ export function ProfileModal({
           />
         </Field>
 
-        <div className="col-span-2 mt-1 grid grid-cols-2 gap-3 rounded-lg border border-white/10 bg-black/20 p-3">
+        <div className="col-span-2 mt-1 grid grid-cols-2 gap-3 rounded-lg border border-line bg-subtle p-3">
           <Toggle
             checked={form.dtr}
             onChange={(value) => patch({ dtr: value })}
@@ -201,7 +201,7 @@ export function ProfileModal({
           />
         </div>
 
-        <div className="col-span-2 rounded-lg border border-white/10 bg-black/20 p-3">
+        <div className="col-span-2 rounded-lg border border-line bg-subtle p-3">
           <Toggle
             checked={form.interactive}
             onChange={(value) => patch({ interactive: value })}

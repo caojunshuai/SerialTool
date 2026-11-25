@@ -4,6 +4,7 @@ import { clampScrollback, DEFAULT_SCROLLBACK } from './constants'
 import { migrateRules } from './defaultRules'
 import { appendLabel, appendSuffix, errorText } from './format'
 import { invoke } from './ipc'
+import { applyTheme } from './theme'
 import type {
   AppendMode,
   Bootstrap,
@@ -27,6 +28,7 @@ export interface ToastMsg {
 
 export const fallbackSettings: Settings = {
   maxLines: DEFAULT_SCROLLBACK,
+  theme: 'dark',
   autoCopy: true,
   logMode: 'text',
   recordTimestamps: true,
@@ -121,7 +123,11 @@ export const useStore = create<AppStore>((set, get) => ({
       if (settings.logMode !== 'raw' && settings.logMode !== 'both') {
         settings.logMode = 'text'
       }
+      if (settings.theme !== 'light' && settings.theme !== 'mixed') {
+        settings.theme = 'dark'
+      }
       settings.highlightRules = migrateRules(settings.highlightRules)
+      applyTheme(settings.theme)
       set({
         settings,
         // 老数据没有 interactive 字段，默认按交互式处理
@@ -150,6 +156,7 @@ export const useStore = create<AppStore>((set, get) => ({
 
   updateSettings(patch) {
     const settings = { ...get().settings, ...patch }
+    applyTheme(settings.theme)
     set({ settings })
     persistSettings(settings)
   },

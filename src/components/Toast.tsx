@@ -11,10 +11,10 @@ export function Toast() {
 
   const tone =
     toast.kind === 'error'
-      ? 'border-red-500/30 bg-[#3a2a2c]/95 text-red-200'
+      ? 'border-red-500/30 bg-toast-error/95 text-toast-error-fg'
       : toast.kind === 'success'
-        ? 'border-emerald-500/30 bg-[#2a332a]/95 text-emerald-200'
-        : 'border-sky-500/30 bg-[#26313d]/95 text-sky-200'
+        ? 'border-emerald-500/30 bg-toast-success/95 text-toast-success-fg'
+        : 'border-sky-500/30 bg-toast-info/95 text-toast-info-fg'
 
   return createPortal(
     <div className="pointer-events-none fixed inset-x-0 bottom-10 z-[70] flex justify-center px-4">

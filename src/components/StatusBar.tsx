@@ -21,7 +21,7 @@ export function StatusBar() {
   const shortDir = dir ? dir.split(/[\\/]/).slice(-2).join('\\') : ''
 
   return (
-    <div className="flex h-7 shrink-0 items-center gap-3 border-t border-white/10 bg-[#21252b] px-3 font-mono text-[11px] text-zinc-500">
+    <div className="flex h-7 shrink-0 items-center gap-3 border-t border-line bg-panel px-3 font-mono text-[11px] text-zinc-500">
       <span
         className={cx(
           'flex items-center gap-1.5',

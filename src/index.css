@@ -3,35 +3,184 @@
 @theme {
   --font-mono: ui-monospace, "Cascadia Mono", "JetBrains Mono", Consolas, "Microsoft YaHei", monospace;
 
-  /* One Half Dark 主色：把常用色阶重映射到该主题的灰阶与强调色 */
-  --color-zinc-100: #e6e9ef;
-  --color-zinc-200: #dcdfe4;
-  --color-zinc-300: #c8ccd4;
-  --color-zinc-400: #abb2bf;
-  --color-zinc-500: #8b94a5;
-  --color-zinc-600: #737d8e;
+  /* One Half 色阶：通过 --p-* 随主题切换 */
+  --color-zinc-100: var(--p-zinc-100);
+  --color-zinc-200: var(--p-zinc-200);
+  --color-zinc-300: var(--p-zinc-300);
+  --color-zinc-400: var(--p-zinc-400);
+  --color-zinc-500: var(--p-zinc-500);
+  --color-zinc-600: var(--p-zinc-600);
 
-  --color-emerald-200: #c9e3b4;
-  --color-emerald-300: #b3d89a;
-  --color-emerald-400: #98c379;
-  --color-emerald-500: #98c379;
+  --color-emerald-200: var(--p-emerald-200);
+  --color-emerald-300: var(--p-emerald-300);
+  --color-emerald-400: var(--p-emerald-400);
+  --color-emerald-500: var(--p-emerald-500);
 
-  --color-sky-200: #bcdcfa;
-  --color-sky-300: #8ec4f5;
-  --color-sky-400: #61afef;
-  --color-sky-500: #61afef;
+  --color-sky-200: var(--p-sky-200);
+  --color-sky-300: var(--p-sky-300);
+  --color-sky-400: var(--p-sky-400);
+  --color-sky-500: var(--p-sky-500);
 
-  --color-amber-300: #e5c07b;
-  --color-amber-500: #e5c07b;
+  --color-amber-300: var(--p-amber-300);
+  --color-amber-500: var(--p-amber-500);
 
-  --color-red-200: #f2b2b8;
-  --color-red-300: #e8919a;
-  --color-red-400: #e06c75;
-  --color-red-500: #e06c75;
+  --color-red-200: var(--p-red-200);
+  --color-red-300: var(--p-red-300);
+  --color-red-400: var(--p-red-400);
+  --color-red-500: var(--p-red-500);
+
+  /* 语义表面色，随主题切换 */
+  --color-app: var(--s-app);
+  --color-sidebar: var(--s-sidebar);
+  --color-panel: var(--s-panel);
+  --color-elevated: var(--s-elevated);
+  --color-field: var(--s-field);
+  --color-field-strong: var(--s-field-strong);
+  --color-subtle: var(--s-subtle);
+  --color-line: var(--s-line);
+  --color-line-soft: var(--s-line-soft);
+  --color-line-strong: var(--s-line-strong);
+  --color-hover: var(--s-hover);
+  --color-hover-soft: var(--s-hover-soft);
+  --color-hover-strong: var(--s-hover-strong);
+  --color-press: var(--s-press);
+  --color-track: var(--s-track);
+  --color-scrim: var(--s-scrim);
+  --color-term: var(--s-term);
+  --color-accent: var(--s-accent);
+  --color-accent-hover: var(--s-accent-hover);
+  --color-accent-fg: var(--s-accent-fg);
+  --color-toast-error: var(--s-toast-error);
+  --color-toast-success: var(--s-toast-success);
+  --color-toast-info: var(--s-toast-info);
+  --color-toast-error-fg: var(--s-toast-error-fg);
+  --color-toast-success-fg: var(--s-toast-success-fg);
+  --color-toast-info-fg: var(--s-toast-info-fg);
 }
 
+/* 深色（默认）：One Half Dark */
 :root {
   color-scheme: dark;
+
+  --p-zinc-100: #e6e9ef;
+  --p-zinc-200: #dcdfe4;
+  --p-zinc-300: #c8ccd4;
+  --p-zinc-400: #abb2bf;
+  --p-zinc-500: #8b94a5;
+  --p-zinc-600: #737d8e;
+
+  --p-emerald-200: #c9e3b4;
+  --p-emerald-300: #b3d89a;
+  --p-emerald-400: #98c379;
+  --p-emerald-500: #98c379;
+
+  --p-sky-200: #bcdcfa;
+  --p-sky-300: #8ec4f5;
+  --p-sky-400: #61afef;
+  --p-sky-500: #61afef;
+
+  --p-amber-300: #e5c07b;
+  --p-amber-500: #e5c07b;
+
+  --p-red-200: #f2b2b8;
+  --p-red-300: #e8919a;
+  --p-red-400: #e06c75;
+  --p-red-500: #e06c75;
+
+  --s-app: #282c34;
+  --s-sidebar: #21252b;
+  --s-panel: #21252b;
+  --s-elevated: #2c313a;
+  --s-field: rgba(0, 0, 0, 0.3);
+  --s-field-strong: rgba(0, 0, 0, 0.4);
+  --s-subtle: rgba(0, 0, 0, 0.2);
+  --s-line: rgba(255, 255, 255, 0.1);
+  --s-line-soft: rgba(255, 255, 255, 0.05);
+  --s-line-strong: rgba(255, 255, 255, 0.2);
+  --s-hover: rgba(255, 255, 255, 0.06);
+  --s-hover-soft: rgba(255, 255, 255, 0.03);
+  --s-hover-strong: rgba(255, 255, 255, 0.09);
+  --s-press: rgba(255, 255, 255, 0.12);
+  --s-track: rgba(255, 255, 255, 0.15);
+  --s-scrim: rgba(0, 0, 0, 0.65);
+  --s-term: #282c34;
+  --s-accent: #98c379;
+  --s-accent-hover: #98c379;
+  --s-accent-fg: #022c22;
+  --s-toast-error: #3a2a2c;
+  --s-toast-success: #2a332a;
+  --s-toast-info: #26313d;
+  --s-toast-error-fg: #f2b2b8;
+  --s-toast-success-fg: #c9e3b4;
+  --s-toast-info-fg: #bcdcfa;
+  --s-scrollbar: #4b5263;
+  --s-scrollbar-hover: #5c6370;
+  --s-selection: rgba(97, 175, 239, 0.35);
+}
+
+/* 浅色 / 浅色 UI + 深色终端：共用浅色 UI 色板 */
+:root[data-theme='light'],
+:root[data-theme='mixed'] {
+  color-scheme: light;
+
+  --p-zinc-100: #24272e;
+  --p-zinc-200: #333740;
+  --p-zinc-300: #4a4f59;
+  --p-zinc-400: #5f6672;
+  --p-zinc-500: #6b7280;
+  --p-zinc-600: #8a919c;
+
+  --p-emerald-200: #cdeed7;
+  --p-emerald-300: #2a6f3a;
+  --p-emerald-400: #2f7d42;
+  --p-emerald-500: #4c9a52;
+
+  --p-sky-200: #cfe8fa;
+  --p-sky-300: #0b6e99;
+  --p-sky-400: #0184bc;
+  --p-sky-500: #0184bc;
+
+  --p-amber-300: #8a6400;
+  --p-amber-500: #c18401;
+
+  --p-red-200: #f7d4d5;
+  --p-red-300: #b83b3f;
+  --p-red-400: #d0443f;
+  --p-red-500: #e45649;
+
+  --s-app: #f6f7f9;
+  --s-sidebar: #e9ecf0;
+  --s-panel: #eef1f4;
+  --s-elevated: #ffffff;
+  --s-field: #ffffff;
+  --s-field-strong: #ffffff;
+  --s-subtle: #f2f4f6;
+  --s-line: rgba(15, 23, 42, 0.12);
+  --s-line-soft: rgba(15, 23, 42, 0.06);
+  --s-line-strong: rgba(15, 23, 42, 0.22);
+  --s-hover: rgba(15, 23, 42, 0.05);
+  --s-hover-soft: rgba(15, 23, 42, 0.03);
+  --s-hover-strong: rgba(15, 23, 42, 0.08);
+  --s-press: rgba(15, 23, 42, 0.1);
+  --s-track: rgba(15, 23, 42, 0.18);
+  --s-scrim: rgba(15, 23, 42, 0.35);
+  --s-accent: #357d43;
+  --s-accent-hover: #3f8f4f;
+  --s-accent-fg: #ffffff;
+  --s-toast-error: #fff1f0;
+  --s-toast-success: #f0faf2;
+  --s-toast-info: #eff7fd;
+  --s-toast-error-fg: #b83b3f;
+  --s-toast-success-fg: #2a6f3a;
+  --s-toast-info-fg: #0b6e99;
+  --s-scrollbar: rgba(15, 23, 42, 0.25);
+  --s-scrollbar-hover: rgba(15, 23, 42, 0.4);
+  --s-selection: rgba(1, 132, 188, 0.22);
+}
+
+/* 终端背景：深色和混合主题保持深色，只有纯浅色主题变亮 */
+:root[data-theme='light'] {
+  --s-term: #fafafa;
 }
 
 html,
@@ -43,19 +192,19 @@ body,
 body {
   margin: 0;
   overflow: hidden;
-  background: #282c34;
-  color: #dcdfe4;
+  background: var(--s-app);
+  color: var(--p-zinc-200);
   font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
 ::selection {
-  background: rgba(97, 175, 239, 0.35);
+  background: var(--s-selection);
 }
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: #4b5263 transparent;
+  scrollbar-color: var(--s-scrollbar) transparent;
 }
 
 ::-webkit-scrollbar {
@@ -64,14 +213,14 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #4b5263;
+  background: var(--s-scrollbar);
   border-radius: 6px;
   border: 2px solid transparent;
   background-clip: content-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #5c6370;
+  background: var(--s-scrollbar-hover);
   border-radius: 6px;
   border: 2px solid transparent;
   background-clip: content-box;

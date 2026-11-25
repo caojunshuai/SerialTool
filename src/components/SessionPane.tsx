@@ -278,6 +278,7 @@ export function SessionPane({
           fontSize={settings.fontSize}
           fontFamily={settings.fontFamily}
           scrollback={settings.maxLines}
+          theme={settings.theme}
           enhance={settings.enhance}
           timestamps={settings.timestamps}
           rules={settings.highlightRules ?? []}

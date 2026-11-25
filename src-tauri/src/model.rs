@@ -74,6 +74,8 @@ fn default_true() -> bool {
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub max_lines: usize,
+    /// 配色主题：dark / light（浅色 UI + 深色终端为 mixed）
+    pub theme: String,
     pub auto_copy: bool,
     /// 会话录制内容：text（默认）/ raw / both
     pub log_mode: String,
@@ -100,6 +102,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             max_lines: 200_000,
+            theme: "dark".into(),
             auto_copy: true,
             log_mode: "text".into(),
             record_timestamps: true,

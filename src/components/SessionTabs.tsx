@@ -16,7 +16,7 @@ export function SessionTabs({ onNewProfile }: { onNewProfile: () => void }) {
   const notify = useStore((s) => s.notify)
 
   return (
-    <div className="flex h-9 shrink-0 items-stretch border-b border-white/10 bg-[#282c34]">
+    <div className="flex h-9 shrink-0 items-stretch border-b border-line bg-app">
       <div className="flex min-w-0 flex-1 items-stretch overflow-x-auto">
         {sessions.map((session, index) => {
           const active = session.id === activeId
@@ -25,10 +25,10 @@ export function SessionTabs({ onNewProfile }: { onNewProfile: () => void }) {
               key={session.id}
               onClick={() => setActive(session.id)}
               className={cx(
-                'group relative flex w-[176px] shrink-0 cursor-pointer items-center gap-1.5 border-r border-white/10 px-2.5 text-[11px] transition-colors',
+                'group relative flex w-[176px] shrink-0 cursor-pointer items-center gap-1.5 border-r border-line px-2.5 text-[11px] transition-colors',
                 active
-                  ? 'bg-[#2c313a] text-zinc-100'
-                  : 'text-zinc-500 hover:bg-white/[0.04] hover:text-zinc-200',
+                  ? 'bg-elevated text-zinc-100'
+                  : 'text-zinc-500 hover:bg-hover hover:text-zinc-200',
               )}
               title={`${session.profileName} · ${session.portName} @ ${session.baudRate}`}
             >
@@ -85,7 +85,7 @@ export function SessionTabs({ onNewProfile }: { onNewProfile: () => void }) {
           type="button"
           onClick={onNewProfile}
           title="新建连接配置"
-          className="flex w-9 shrink-0 items-center justify-center text-zinc-500 transition-colors hover:bg-white/[0.06] hover:text-zinc-200"
+          className="flex w-9 shrink-0 items-center justify-center text-zinc-500 transition-colors hover:bg-hover hover:text-zinc-200"
         >
           <Plus size={14} />
         </button>

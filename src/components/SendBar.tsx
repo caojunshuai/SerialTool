@@ -60,7 +60,7 @@ export function SendBar({
   }
 
   return (
-    <div className="flex shrink-0 items-center gap-2 border-t border-white/10 bg-[#21252b] px-3 py-2">
+    <div className="flex shrink-0 items-center gap-2 border-t border-line bg-panel px-3 py-2">
       <div className="relative min-w-0 flex-1">
         <Input
           ref={inputRef}

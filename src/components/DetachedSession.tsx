@@ -53,7 +53,7 @@ export function DetachedSession({ sessionId }: { sessionId: number }) {
 
   if (!ready || (!session && !failed)) {
     return (
-      <div className="grid h-full place-items-center bg-[#282c34] text-xs text-zinc-400">
+      <div className="grid h-full place-items-center bg-app text-xs text-zinc-400">
         正在连接会话…
       </div>
     )
@@ -61,7 +61,7 @@ export function DetachedSession({ sessionId }: { sessionId: number }) {
 
   if (!session) {
     return (
-      <div className="flex h-full flex-col bg-[#282c34]">
+      <div className="flex h-full flex-col bg-app">
         <div className="grid flex-1 place-items-center text-xs text-zinc-400">
           会话不存在或已关闭
         </div>
@@ -71,7 +71,7 @@ export function DetachedSession({ sessionId }: { sessionId: number }) {
   }
 
   return (
-    <div className="flex h-full flex-col bg-[#282c34]">
+    <div className="flex h-full flex-col bg-app">
       <div className="relative min-h-0 flex-1">
         <SessionPane key={session.id} session={session} active />
       </div>

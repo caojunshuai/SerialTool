@@ -18,10 +18,10 @@ type Variant = 'primary' | 'subtle' | 'ghost' | 'danger' | 'accent'
 
 const variantClass: Record<Variant, string> = {
   primary:
-    'bg-emerald-500 text-emerald-950 hover:bg-emerald-400 font-semibold shadow-sm shadow-emerald-500/20',
+    'bg-accent text-accent-fg hover:bg-accent-hover font-semibold shadow-sm shadow-accent/20',
   subtle:
-    'bg-white/[0.06] text-zinc-200 hover:bg-white/[0.12] border border-white/10',
-  ghost: 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.07]',
+    'bg-hover text-zinc-200 hover:bg-press border border-line',
+  ghost: 'text-zinc-400 hover:text-zinc-100 hover:bg-hover',
   danger:
     'bg-red-500/15 text-red-300 hover:bg-red-500/25 border border-red-500/20',
   accent:
@@ -56,7 +56,7 @@ export function IconButton({
     <button
       type={type}
       className={cx(
-        'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-white/[0.08] hover:text-zinc-100 disabled:pointer-events-none disabled:opacity-40',
+        'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-hover-strong hover:text-zinc-100 disabled:pointer-events-none disabled:opacity-40',
         className,
       )}
       {...rest}
@@ -72,7 +72,7 @@ export const Input = forwardRef<
     <input
       ref={ref}
       className={cx(
-        'h-8 rounded-md border border-white/10 bg-black/30 px-2.5 text-xs text-zinc-100 outline-none transition-colors placeholder:text-zinc-500 focus:border-emerald-400/60 focus:ring-1 focus:ring-emerald-400/20 disabled:opacity-50',
+        'h-8 rounded-md border border-line bg-field px-2.5 text-xs text-zinc-100 outline-none transition-colors placeholder:text-zinc-500 focus:border-emerald-400/60 focus:ring-1 focus:ring-emerald-400/20 disabled:opacity-50',
         className,
       )}
       {...rest}
@@ -217,8 +217,8 @@ export function Select({
         disabled={disabled}
         onClick={() => (open ? setOpen(false) : openMenu())}
         className={cx(
-          'flex h-8 items-center justify-between gap-2 rounded-md border border-white/10 bg-black/30 px-2.5 text-xs text-zinc-100 outline-none transition-colors hover:border-white/20 disabled:pointer-events-none disabled:opacity-50',
-          open && 'border-sky-400/50 bg-black/40',
+          'flex h-8 items-center justify-between gap-2 rounded-md border border-line bg-field px-2.5 text-xs text-zinc-100 outline-none transition-colors hover:border-line-strong disabled:pointer-events-none disabled:opacity-50',
+          open && 'border-sky-400/50 bg-field-strong',
           className,
         )}
       >
@@ -244,7 +244,7 @@ export function Select({
               minWidth: rect.width,
               zIndex: 90,
             }}
-            className="rounded-md border border-white/10 bg-[#2c313a] p-1 shadow-2xl shadow-black/70"
+            className="rounded-md border border-line bg-elevated p-1 shadow-2xl shadow-black/70"
           >
             {searchable && (
               <input
@@ -253,7 +253,7 @@ export function Select({
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder="搜索"
                 spellCheck={false}
-                className="mb-1 h-7 w-full rounded border border-white/10 bg-black/30 px-2 text-xs text-zinc-100 outline-none placeholder:text-zinc-500 focus:border-emerald-400/60"
+                className="mb-1 h-7 w-full rounded border border-line bg-field px-2 text-xs text-zinc-100 outline-none placeholder:text-zinc-500 focus:border-emerald-400/60"
               />
             )}
             <div
@@ -277,7 +277,7 @@ export function Select({
                       'flex w-full items-center justify-between gap-3 whitespace-nowrap rounded px-2 py-1.5 text-left text-xs transition-colors',
                       selected
                         ? 'bg-emerald-500/10 text-emerald-300'
-                        : 'text-zinc-300 hover:bg-white/[0.07] hover:text-zinc-100',
+                        : 'text-zinc-300 hover:bg-hover hover:text-zinc-100',
                     )}
                   >
                     <span className="truncate">{option.label}</span>
@@ -335,12 +335,12 @@ export function Toggle({
     <button
       type="button"
       onClick={() => onChange(!checked)}
-      className="flex w-full items-start gap-3 rounded-lg px-1 py-1.5 text-left transition-colors hover:bg-white/[0.03]"
+      className="flex w-full items-start gap-3 rounded-lg px-1 py-1.5 text-left transition-colors hover:bg-hover-soft"
     >
       <span
         className={cx(
           'relative mt-0.5 h-[18px] w-8 shrink-0 rounded-full transition-colors',
-          checked ? 'bg-emerald-500' : 'bg-white/15',
+          checked ? 'bg-emerald-500' : 'bg-track',
         )}
       >
         <span
@@ -398,16 +398,16 @@ export function Modal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-6 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-6 backdrop-blur-sm"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose()
       }}
     >
       <div
-        className="w-full overflow-hidden rounded-xl border border-white/10 bg-[#2c313a] shadow-2xl shadow-black/70"
+        className="w-full overflow-hidden rounded-xl border border-line bg-elevated shadow-2xl shadow-black/70"
         style={{ maxWidth: width }}
       >
-        <div className="flex items-start justify-between gap-4 border-b border-white/10 px-5 py-3.5">
+        <div className="flex items-start justify-between gap-4 border-b border-line px-5 py-3.5">
           <div className="min-w-0">
             <h2 className="text-sm font-semibold text-zinc-100">{title}</h2>
             {subtitle && (
@@ -426,7 +426,7 @@ export function Modal({
           {children}
         </div>
         {footer && (
-          <div className="flex items-center justify-end gap-2 border-t border-white/10 bg-black/20 px-5 py-3">
+          <div className="flex items-center justify-end gap-2 border-t border-line bg-subtle px-5 py-3">
             {footer}
           </div>
         )}
@@ -444,7 +444,7 @@ export function Badge({
   tone?: 'zinc' | 'emerald' | 'sky' | 'amber'
 }) {
   const tones: Record<string, string> = {
-    zinc: 'bg-white/[0.06] text-zinc-400 border-white/10',
+    zinc: 'bg-hover text-zinc-400 border-line',
     emerald: 'bg-emerald-500/10 text-emerald-300 border-emerald-500/20',
     sky: 'bg-sky-500/10 text-sky-300 border-sky-500/20',
     amber: 'bg-amber-500/10 text-amber-300 border-amber-500/20',
@@ -483,14 +483,14 @@ export function EmptyHint({
   return (
     <div
       className={cx(
-        'flex flex-col items-center justify-center rounded-lg border border-dashed border-white/[0.09] bg-white/[0.025] text-center',
+        'flex flex-col items-center justify-center rounded-lg border border-dashed border-line bg-hover-soft text-center',
         compact ? 'mx-0.5 my-1.5 px-3 py-6' : 'px-8 py-10',
         className,
       )}
     >
       <div
         className={cx(
-          'grid place-items-center rounded-full bg-white/[0.06] text-zinc-300',
+          'grid place-items-center rounded-full bg-hover text-zinc-300',
           compact ? 'h-9 w-9' : 'h-12 w-12',
         )}
       >

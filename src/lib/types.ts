@@ -49,8 +49,13 @@ export interface HighlightRule {
 
 export type LogMode = 'text' | 'raw' | 'both'
 
+/** 深色 / 浅色 / 浅色 UI + 深色终端 */
+export type ThemeMode = 'dark' | 'light' | 'mixed'
+
 export interface Settings {
   maxLines: number
+  /** 界面与终端配色 */
+  theme: ThemeMode
   autoCopy: boolean
   /** 点「录制」时写盘的内容：文本 / 原始字节 / 两者 */
   logMode: LogMode

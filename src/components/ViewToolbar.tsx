@@ -61,7 +61,7 @@ export function ViewToolbar(props: ViewToolbarProps) {
     props.result.index >= 0 ? props.result.index + 1 : props.result.count > 0 ? '—' : '0'
 
   return (
-    <div className="flex h-9 shrink-0 items-center gap-2 border-b border-white/10 bg-[#21252b] px-3">
+    <div className="flex h-9 shrink-0 items-center gap-2 border-b border-line bg-panel px-3">
       <button
         type="button"
         onClick={props.onToggleConnection}
@@ -91,7 +91,7 @@ export function ViewToolbar(props: ViewToolbarProps) {
           'flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[11px] transition-colors disabled:cursor-not-allowed disabled:opacity-40',
           props.recording
             ? 'border-red-500/30 bg-red-500/10 text-red-300 hover:bg-red-500/20'
-            : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08]',
+            : 'border-line bg-hover text-zinc-300 hover:bg-hover-strong',
         )}
       >
         {props.recording ? <Square size={11} /> : <CircleDot size={13} />}
@@ -101,7 +101,7 @@ export function ViewToolbar(props: ViewToolbarProps) {
       <span className="text-[11px] text-zinc-600">|</span>
 
       {props.searchOpen ? (
-        <div className="flex h-7 items-center gap-1 rounded-md border border-white/10 bg-black/40 px-2">
+        <div className="flex h-7 items-center gap-1 rounded-md border border-line bg-field-strong px-2">
           <Search size={13} className="text-zinc-500" />
           <input
             ref={inputRef}
@@ -165,7 +165,7 @@ export function ViewToolbar(props: ViewToolbarProps) {
         <button
           type="button"
           onClick={props.onOpenSearch}
-          className="flex h-7 items-center gap-1.5 rounded-md px-2 text-[11px] text-zinc-500 transition-colors hover:bg-white/[0.06] hover:text-zinc-200"
+          className="flex h-7 items-center gap-1.5 rounded-md px-2 text-[11px] text-zinc-500 transition-colors hover:bg-hover hover:text-zinc-200"
         >
           <Search size={13} />
           搜索
@@ -183,7 +183,7 @@ export function ViewToolbar(props: ViewToolbarProps) {
           'flex h-7 items-center gap-1.5 rounded-md px-2 text-[11px] transition-colors',
           props.timestamps
             ? 'bg-emerald-500/10 text-emerald-300'
-            : 'text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200',
+            : 'text-zinc-500 hover:bg-hover hover:text-zinc-200',
         )}
       >
         <Clock size={13} />
@@ -197,7 +197,7 @@ export function ViewToolbar(props: ViewToolbarProps) {
           'flex h-7 items-center gap-1.5 rounded-md px-2 text-[11px] transition-colors',
           props.enhance
             ? 'bg-emerald-500/10 text-emerald-300'
-            : 'text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200',
+            : 'text-zinc-500 hover:bg-hover hover:text-zinc-200',
         )}
       >
         <Highlighter size={13} />
@@ -211,7 +211,7 @@ export function ViewToolbar(props: ViewToolbarProps) {
           'flex h-7 items-center gap-1.5 rounded-md px-2 text-[11px] transition-colors',
           props.localEcho
             ? 'bg-sky-500/10 text-sky-300'
-            : 'text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200',
+            : 'text-zinc-500 hover:bg-hover hover:text-zinc-200',
         )}
       >
         <Keyboard size={13} />

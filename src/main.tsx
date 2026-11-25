@@ -4,6 +4,9 @@ import '@xterm/xterm/css/xterm.css'
 import './index.css'
 import App from './App'
 import { DetachedSession } from './components/DetachedSession'
+import { restoreTheme } from './lib/theme'
+
+restoreTheme()
 
 const container = document.getElementById('root')
 if (!container) throw new Error('#root not found')

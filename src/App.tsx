@@ -146,14 +146,14 @@ export default function App() {
 
   if (!ready) {
     return (
-      <div className="grid h-full place-items-center bg-[#282c34] text-xs text-zinc-500">
+      <div className="grid h-full place-items-center bg-app text-xs text-zinc-500">
         正在加载…
       </div>
     )
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[#282c34]">
+    <div className="flex h-full min-h-0 flex-col bg-app">
       <div className="flex min-h-0 flex-1">
         <Sidebar
           width={sidebarWidth}
@@ -176,7 +176,7 @@ export default function App() {
           onDoubleClick={() => commitSidebarWidth(SIDEBAR_DEFAULT)}
           className="group relative w-[6px] shrink-0 cursor-col-resize touch-none select-none"
         >
-          <span className="absolute inset-y-0 left-[2px] w-px bg-white/10 transition-colors group-hover:bg-emerald-400/60" />
+          <span className="absolute inset-y-0 left-[2px] w-px bg-line transition-colors group-hover:bg-emerald-400/60" />
         </div>
 
         <main className="flex min-w-0 flex-1 flex-col">

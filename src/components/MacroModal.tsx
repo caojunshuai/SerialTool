@@ -120,11 +120,11 @@ export function MacroModal({
                 ? '01 03 00 00 00 0A C5 CD'
                 : 'uname -a'
             }
-            className="w-full resize-y rounded-md border border-white/10 bg-black/30 px-2.5 py-2 font-mono text-xs leading-relaxed text-zinc-100 outline-none transition-colors placeholder:text-zinc-500 focus:border-emerald-400/60 focus:ring-1 focus:ring-emerald-400/20"
+            className="w-full resize-y rounded-md border border-line bg-field px-2.5 py-2 font-mono text-xs leading-relaxed text-zinc-100 outline-none transition-colors placeholder:text-zinc-500 focus:border-emerald-400/60 focus:ring-1 focus:ring-emerald-400/20"
           />
         </Field>
 
-        <div className="col-span-2 rounded-lg border border-white/10 bg-black/20 p-3">
+        <div className="col-span-2 rounded-lg border border-line bg-subtle p-3">
           <Toggle
             checked={loopEnabled}
             onChange={(value) =>

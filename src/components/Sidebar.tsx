@@ -42,7 +42,7 @@ function SectionHeader({
         <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
           {title}
         </span>
-        <span className="rounded bg-white/[0.06] px-1 font-mono text-[10px] leading-4 text-zinc-400">
+        <span className="rounded bg-hover px-1 font-mono text-[10px] leading-4 text-zinc-400">
           {count}
         </span>
         {hint && <span className="text-[10px] text-zinc-500">{hint}</span>}
@@ -52,7 +52,7 @@ function SectionHeader({
           type="button"
           onClick={onAdd}
           title="新增"
-          className="flex h-6 w-6 items-center justify-center rounded text-zinc-500 transition-colors hover:bg-white/[0.08] hover:text-zinc-100"
+          className="flex h-6 w-6 items-center justify-center rounded text-zinc-500 transition-colors hover:bg-hover-strong hover:text-zinc-100"
         >
           <Plus size={14} />
         </button>
@@ -84,7 +84,7 @@ function ProfileCard({
         'group relative mb-1 cursor-pointer rounded-lg border px-2.5 py-2 transition-colors',
         session
           ? 'border-emerald-400/30 bg-emerald-400/[0.06]'
-          : 'border-transparent hover:border-white/10 hover:bg-white/[0.04]',
+          : 'border-transparent hover:border-line hover:bg-hover',
       )}
       title={session ? '点击切换到该会话' : '点击打开连接'}
     >
@@ -160,7 +160,7 @@ function MacroCard({ macro, onEdit }: { macro: Macro; onEdit: () => void }) {
     <div
       onClick={() => void sendMacro(macro)}
       className={cx(
-        'group relative mb-1 cursor-pointer rounded-lg border border-transparent px-2.5 py-2 transition-colors hover:border-white/10 hover:bg-white/[0.04]',
+        'group relative mb-1 cursor-pointer rounded-lg border border-transparent px-2.5 py-2 transition-colors hover:border-line hover:bg-hover',
         looping && 'border-sky-400/30 bg-sky-400/[0.06]',
       )}
       title={hasActive ? '点击发送到当前会话' : '请先打开一个连接'}
@@ -233,9 +233,9 @@ export function Sidebar({
   return (
     <aside
       style={{ width }}
-      className="flex shrink-0 flex-col bg-[#21252b]"
+      className="flex shrink-0 flex-col bg-sidebar"
     >
-      <div className="flex h-10 shrink-0 items-center justify-between border-b border-white/5 px-3">
+      <div className="flex h-10 shrink-0 items-center justify-between border-b border-line-soft px-3">
         <div className="flex select-none items-center gap-2">
           <div className="grid h-5 w-5 place-items-center rounded bg-gradient-to-br from-emerald-400 to-sky-500 text-[9px] font-black text-[#04131a]">
             ST

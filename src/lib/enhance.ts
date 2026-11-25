@@ -21,7 +21,10 @@ const MAX_HIGHLIGHT_LINE = 2000
 const MAX_SPANS = 200
 const FG_DEFAULT = '\x1b[39m'
 
-export function compileRules(rules: HighlightRule[]): CompiledRule[] {
+export function compileRules(
+  rules: HighlightRule[],
+  dark = true,
+): CompiledRule[] {
   const compiled: CompiledRule[] = []
   for (const rule of rules) {
     if (!rule.enabled || !rule.pattern) continue
@@ -31,8 +34,9 @@ export function compileRules(rules: HighlightRule[]): CompiledRule[] {
     } catch {
       continue
     }
-    const rgb = hexToRgb(rule.color)
-    if (!rgb) continue
+    const raw = hexToRgb(rule.color)
+    if (!raw) continue
+    const rgb = dark ? raw : readableOnLight(raw)
     compiled.push({
       regex,
       open: `\x1b[${rule.bold ? '1;' : ''}38;2;${rgb[0]};${rgb[1]};${rgb[2]}m`,
@@ -40,6 +44,46 @@ export function compileRules(rules: HighlightRule[]): CompiledRule[] {
     })
   }
   return compiled
+}
+
+/** 浅色终端的背景色 */
+const LIGHT_BG: [number, number, number] = [250, 250, 250]
+
+/** WCAG 相对亮度 */
+function relativeLuminance([r, g, b]: [number, number, number]): number {
+  const channel = (value: number) => {
+    const s = value / 255
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+  }
+  return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+}
+
+function contrastOnLight(rgb: [number, number, number]): number {
+  const a = relativeLuminance(rgb)
+  const b = relativeLuminance(LIGHT_BG)
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+}
+
+/**
+ * 规则色是按深色背景挑的，直接画在浅色终端上会看不清。
+ * 逐级往黑色混，直到达到 4.5:1 对比度，尽量保住色相。
+ */
+function readableOnLight(
+  rgb: [number, number, number],
+): [number, number, number] {
+  for (let amount = 0.1; amount <= 0.8; amount += 0.1) {
+    const mixed: [number, number, number] = [
+      Math.round(rgb[0] * (1 - amount)),
+      Math.round(rgb[1] * (1 - amount)),
+      Math.round(rgb[2] * (1 - amount)),
+    ]
+    if (contrastOnLight(mixed) >= 4.5) return mixed
+  }
+  return [
+    Math.round(rgb[0] * 0.2),
+    Math.round(rgb[1] * 0.2),
+    Math.round(rgb[2] * 0.2),
+  ]
 }
 
 function hexToRgb(hex: string): [number, number, number] | null {

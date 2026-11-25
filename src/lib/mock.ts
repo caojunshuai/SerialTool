@@ -48,6 +48,7 @@ function seed(): Db {
   return {
     settings: {
       maxLines: DEFAULT_SCROLLBACK,
+      theme: 'dark',
       autoCopy: true,
       logMode: 'text',
       recordTimestamps: true,
