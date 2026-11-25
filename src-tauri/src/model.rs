@@ -99,7 +99,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            max_lines: 20_000,
+            max_lines: 200_000,
             auto_copy: true,
             log_mode: "text".into(),
             record_timestamps: true,

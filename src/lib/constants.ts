@@ -10,7 +10,7 @@ export const DEMO_PORT = 'demo://live'
  * 120 列约 1.4KB/行、200 列约 2.4KB/行，100 万行约 1.4~2.4GB。
  */
 export const MAX_SCROLLBACK = 1_000_000
-export const DEFAULT_SCROLLBACK = 20_000
+export const DEFAULT_SCROLLBACK = 200_000
 
 export function clampScrollback(value: number): number {
   if (!Number.isFinite(value)) return DEFAULT_SCROLLBACK
