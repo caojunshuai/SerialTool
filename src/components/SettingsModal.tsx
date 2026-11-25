@@ -12,7 +12,7 @@ import {
   Trash2,
 } from 'lucide-react'
 
-import { clampScrollback, MAX_SCROLLBACK, newId } from '../lib/constants'
+import { MAX_SCROLLBACK, newId } from '../lib/constants'
 import { defaultRules } from '../lib/defaultRules'
 import {
   CUSTOM_FONT,
@@ -37,6 +37,7 @@ import {
   IconButton,
   Input,
   Modal,
+  NumberInput,
   Select,
   Toggle,
 } from './ui'
@@ -297,23 +298,11 @@ export function SettingsModal({
                 />
               </Field>
               <Field label="日志字号" hint="px">
-                <Input
-                  type="number"
+                <NumberInput
                   value={settings.fontSize}
                   min={10}
                   max={24}
-                  onChange={(event) =>
-                    updateSettings({
-                      fontSize: Math.min(
-                        24,
-                        Math.max(
-                          10,
-                          Number(event.target.value.replace(/[^\d]/g, '')) ||
-                            13,
-                        ),
-                      ),
-                    })
-                  }
+                  onChange={(value) => updateSettings({ fontSize: value })}
                   className="w-full font-mono"
                 />
               </Field>
@@ -341,20 +330,11 @@ export function SettingsModal({
                 label="终端回滚行数"
                 hint={`最多 ${MAX_SCROLLBACK}（内存随行数增长）`}
               >
-                <Input
-                  type="number"
+                <NumberInput
                   value={settings.maxLines}
                   min={1000}
                   max={MAX_SCROLLBACK}
-                  step={1000}
-                  onChange={(event) =>
-                    updateSettings({
-                      maxLines: clampScrollback(
-                        Number(event.target.value.replace(/[^\d]/g, '')) ||
-                          1000,
-                      ),
-                    })
-                  }
+                  onChange={(value) => updateSettings({ maxLines: value })}
                   className="w-full font-mono"
                 />
               </Field>

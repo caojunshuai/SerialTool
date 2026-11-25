@@ -9,7 +9,7 @@ import type {
   Profile,
   StopBits,
 } from '../lib/types'
-import { Button, Field, Input, Modal, Select, Toggle } from './ui'
+import { Button, ComboBox, Field, Input, Modal, Select, Toggle } from './ui'
 
 function blankProfile(port: string): Profile {
   return {
@@ -117,23 +117,24 @@ export function ProfileModal({
         </Field>
 
         <Field label="波特率">
-          <Input
-            list="profile-baud-rates"
-            value={form.baudRate || ''}
-            onChange={(event) => {
-              const digits = event.target.value.replace(/[^\d]/g, '')
-              patch({ baudRate: digits ? Number(digits) : 0 })
+          <ComboBox
+            value={form.baudRate ? String(form.baudRate) : ''}
+            options={BAUD_RATES.map((rate) => ({
+              value: String(rate),
+              label: String(rate),
+            }))}
+            onChange={(value) =>
+              patch({ baudRate: Number(value.replace(/[^\d]/g, '')) || 0 })
+            }
+            onCommit={() => {
+              if (!form.baudRate || form.baudRate < 50) {
+                patch({ baudRate: 115200 })
+              }
             }}
-            onBlur={() => {
-              if (!form.baudRate || form.baudRate < 50) patch({ baudRate: 115200 })
-            }}
-            className="w-full font-mono"
+            placeholder="例如 115200"
+            className="w-full"
+            inputClassName="font-mono"
           />
-          <datalist id="profile-baud-rates">
-            {BAUD_RATES.map((rate) => (
-              <option key={rate} value={rate} />
-            ))}
-          </datalist>
         </Field>
 
         <Field label="数据位">

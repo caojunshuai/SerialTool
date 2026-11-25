@@ -1,6 +1,7 @@
 import {
   type ButtonHTMLAttributes,
   type InputHTMLAttributes,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   forwardRef,
   useEffect,
@@ -79,6 +80,87 @@ export const Input = forwardRef<
     />
   )
 })
+
+/**
+ * 数字输入：编辑时只维护草稿文本，失焦/回车再夹到 [min, max]。
+ * 直接受控并即时 clamp 会让手动输入没法用（删空立刻变默认值、
+ * 首位数字被立刻改写），所以输入过程中不夹紧草稿。
+ */
+export function NumberInput({
+  value,
+  onChange,
+  min,
+  max,
+  className,
+  disabled,
+  onKeyDown,
+  ...rest
+}: Omit<
+  InputHTMLAttributes<HTMLInputElement>,
+  'value' | 'onChange' | 'min' | 'max' | 'className' | 'type'
+> & {
+  value: number
+  onChange: (value: number) => void
+  min?: number
+  max?: number
+  className?: string
+}) {
+  const [draft, setDraft] = useState(() => String(value))
+  const editing = useRef(false)
+
+  useEffect(() => {
+    if (!editing.current) setDraft(String(value))
+  }, [value])
+
+  const clamp = (next: number) => {
+    if (min !== undefined) next = Math.max(min, next)
+    if (max !== undefined) next = Math.min(max, next)
+    return next
+  }
+
+  const commit = () => {
+    editing.current = false
+    const digits = draft.replace(/[^\d]/g, '')
+    if (!digits) {
+      setDraft(String(value))
+      return
+    }
+    const next = clamp(Number(digits))
+    setDraft(String(next))
+    if (next !== value) onChange(next)
+  }
+
+  return (
+    <Input
+      {...rest}
+      type="text"
+      inputMode="numeric"
+      disabled={disabled}
+      value={draft}
+      onChange={(event) => {
+        editing.current = true
+        const digits = event.target.value.replace(/[^\d]/g, '')
+        setDraft(digits)
+        const next = Number(digits)
+        if (!digits || !Number.isFinite(next)) return
+        // 只同步范围内的中间值，避免输入首位时就把设置改成最小值
+        if (
+          (min === undefined || next >= min) &&
+          (max === undefined || next <= max) &&
+          next !== value
+        ) {
+          onChange(next)
+        }
+      }}
+      onBlur={() => commit()}
+      onKeyDown={(event) => {
+        onKeyDown?.(event)
+        if (event.key === 'Enter') commit()
+      }}
+      className={className}
+    />
+  )
+}
 
 export interface SelectOption {
   value: string
@@ -295,6 +377,257 @@ export function Select({
           document.body,
         )}
     </>
+  )
+}
+
+/**
+ * 可输入的下拉框：输入框 + 右侧箭头 + 自绘弹层，用于波特率这种
+ * 既要从常用值里挑、又要能手动输入任意值的字段。
+ * 不用原生 datalist：WebView2 的弹层位置/宽度会错位，也不跟主题走。
+ */
+export function ComboBox({
+  value,
+  options,
+  onChange,
+  onCommit,
+  placeholder,
+  className,
+  inputClassName,
+  disabled,
+}: {
+  value: string
+  options: SelectOption[]
+  onChange: (value: string) => void
+  /** 失焦/回车时回调，便于上层把空值或非法值归一化 */
+  onCommit?: (value: string) => void
+  placeholder?: string
+  className?: string
+  inputClassName?: string
+  disabled?: boolean
+}) {
+  const [open, setOpen] = useState(false)
+  /** 只有用户手动输入才按内容过滤；打开弹层时仍展示全部常用值 */
+  const [typed, setTyped] = useState(false)
+  const [active, setActive] = useState(-1)
+  const [rect, setRect] = useState<{
+    left: number
+    top: number
+    width: number
+  } | null>(null)
+  const rootRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+
+  const query = value.trim().toLowerCase()
+  const visible =
+    typed && query
+      ? options.filter((option) =>
+          option.label.toLowerCase().includes(query),
+        )
+      : options
+
+  const openMenu = (fromTyping = false) => {
+    const el = inputRef.current
+    if (!el) return
+    const bound = el.getBoundingClientRect()
+    const width = Math.max(bound.width, 150)
+    const menuHeight = Math.min(options.length * 30 + 8, 280)
+    const openUp = bound.bottom + menuHeight + 8 > window.innerHeight
+    setRect({
+      left: Math.max(8, Math.min(bound.left, window.innerWidth - width - 8)),
+      top: openUp ? bound.top - menuHeight - 4 : bound.bottom + 4,
+      width,
+    })
+    setTyped(fromTyping)
+    setActive(
+      fromTyping ? -1 : options.findIndex((option) => option.value === value),
+    )
+    setOpen(true)
+  }
+
+  useEffect(() => {
+    if (!open) return
+    const close = () => setOpen(false)
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as Node
+      if (menuRef.current?.contains(target)) return
+      if (rootRef.current?.contains(target)) return
+      close()
+    }
+    // 父容器（如设置弹窗正文）滚动会让 fixed 弹层错位，需要关掉；
+    // 弹层自身滚动的 scroll 事件忽略。
+    const onScroll = (event: Event) => {
+      const target = event.target
+      if (!(target instanceof Element)) {
+        close()
+        return
+      }
+      if (menuRef.current?.contains(target)) return
+      if (rootRef.current && target.contains(rootRef.current)) close()
+    }
+    const startWidth = window.innerWidth
+    const startHeight = window.innerHeight
+    const onResize = () => {
+      if (
+        window.innerWidth !== startWidth ||
+        window.innerHeight !== startHeight
+      ) {
+        close()
+      }
+    }
+    window.addEventListener('mousedown', onPointerDown)
+    window.addEventListener('scroll', onScroll, true)
+    window.addEventListener('resize', onResize)
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown)
+      window.removeEventListener('scroll', onScroll, true)
+      window.removeEventListener('resize', onResize)
+    }
+  }, [open])
+
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Escape') {
+      if (open) {
+        event.stopPropagation()
+        setOpen(false)
+      }
+      return
+    }
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      if (!open) {
+        openMenu()
+        return
+      }
+      if (!visible.length) return
+      const step = event.key === 'ArrowDown' ? 1 : -1
+      const base = active < 0 ? (step > 0 ? -1 : 0) : active
+      setActive((base + step + visible.length) % visible.length)
+      return
+    }
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      const picked = open && active >= 0 ? visible[active] : undefined
+      if (picked) onChange(picked.value)
+      else onCommit?.(value)
+      setOpen(false)
+    }
+  }
+
+  return (
+    <div ref={rootRef} className={cx('relative', className)}>
+      <input
+        ref={inputRef}
+        type="text"
+        value={value}
+        disabled={disabled}
+        placeholder={placeholder}
+        spellCheck={false}
+        autoComplete="off"
+        onChange={(event) => {
+          const next = event.target.value
+          setTyped(true)
+          onChange(next)
+          if (open) {
+            // 输入过程中把第一条匹配项设为高亮，回车直接选中它
+            const q = next.trim().toLowerCase()
+            const matches = q
+              ? options.filter((option) =>
+                  option.label.toLowerCase().includes(q),
+                )
+              : options
+            setActive(q && matches.length ? 0 : -1)
+          } else {
+            openMenu(true)
+          }
+        }}
+        onFocus={() => openMenu()}
+        onClick={() => {
+          if (!open) openMenu()
+        }}
+        onBlur={() => {
+          setOpen(false)
+          onCommit?.(value)
+        }}
+        onKeyDown={onKeyDown}
+        className={cx(
+          'h-8 w-full rounded-md border border-line bg-field pl-2.5 pr-7 text-xs text-zinc-100 outline-none transition-colors placeholder:text-zinc-500 focus:border-emerald-400/60 focus:ring-1 focus:ring-emerald-400/20 disabled:opacity-50',
+          inputClassName,
+        )}
+      />
+      <button
+        type="button"
+        tabIndex={-1}
+        disabled={disabled}
+        aria-label="展开常用值"
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => {
+          if (open) setOpen(false)
+          else {
+            inputRef.current?.focus()
+            openMenu()
+          }
+        }}
+        className="absolute right-1 top-1/2 grid h-6 w-6 -translate-y-1/2 place-items-center rounded text-zinc-500 transition-colors hover:text-zinc-100 disabled:pointer-events-none"
+      >
+        <ChevronDown
+          size={13}
+          className={cx('transition-transform', open && 'rotate-180')}
+        />
+      </button>
+
+      {open &&
+        rect &&
+        createPortal(
+          <div
+            ref={menuRef}
+            style={{
+              position: 'fixed',
+              left: rect.left,
+              top: rect.top,
+              width: rect.width,
+              zIndex: 90,
+            }}
+            className="rounded-md border border-line bg-elevated p-1 shadow-2xl shadow-black/70"
+            // 点击选项时不抢输入框焦点，否则 blur 会先关掉弹层
+            onMouseDown={(event) => event.preventDefault()}
+          >
+            <div className="max-h-[272px] overflow-y-auto">
+              {visible.map((option, index) => {
+                const selected = option.value === value
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    onMouseEnter={() => setActive(index)}
+                    onClick={() => {
+                      onChange(option.value)
+                      setOpen(false)
+                    }}
+                    className={cx(
+                      'flex w-full items-center justify-between gap-3 whitespace-nowrap rounded px-2 py-1.5 text-left text-xs transition-colors',
+                      selected
+                        ? 'bg-emerald-500/10 text-emerald-300'
+                        : index === active
+                          ? 'bg-hover text-zinc-100'
+                          : 'text-zinc-300 hover:bg-hover hover:text-zinc-100',
+                    )}
+                  >
+                    <span className="truncate">{option.label}</span>
+                    {selected && <Check size={12} className="shrink-0" />}
+                  </button>
+                )
+              })}
+              {visible.length === 0 && (
+                <div className="px-2 py-1.5 text-xs text-zinc-500">
+                  无匹配
+                </div>
+              )}
+            </div>
+          </div>,
+          document.body,
+        )}
+    </div>
   )
 }
 
