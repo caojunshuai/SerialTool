@@ -1,9 +1,9 @@
 import { useRef, useState, type KeyboardEvent } from 'react'
-import { Send } from 'lucide-react'
+import { Send, X } from 'lucide-react'
 
 import { useStore } from '../lib/store'
 import type { AppendMode, MacroFormat } from '../lib/types'
-import { Button, Input, Select } from './ui'
+import { Button, IconButton, Input, Select } from './ui'
 
 export function SendBar({
   sessionId,
@@ -61,15 +61,30 @@ export function SendBar({
 
   return (
     <div className="flex shrink-0 items-center gap-2 border-t border-white/10 bg-[#21252b] px-3 py-2">
-      <Input
-        ref={inputRef}
-        value={text}
-        onChange={(event) => setText(event.target.value)}
-        onKeyDown={onKeyDown}
-        spellCheck={false}
-        placeholder={enabled ? '输入要发送的数据' : '连接已关闭'}
-        className="min-w-0 flex-1 font-mono"
-      />
+      <div className="relative min-w-0 flex-1">
+        <Input
+          ref={inputRef}
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          onKeyDown={onKeyDown}
+          spellCheck={false}
+          placeholder={enabled ? '输入要发送的数据' : '连接已关闭'}
+          className="w-full pr-8 font-mono"
+        />
+        {text && (
+          <IconButton
+            title="清除"
+            onClick={() => {
+              setText('')
+              setCursor(-1)
+              inputRef.current?.focus()
+            }}
+            className="absolute right-1 top-1/2 h-6 w-6 -translate-y-1/2"
+          >
+            <X size={12} />
+          </IconButton>
+        )}
+      </div>
       <Select
         value={format}
         onChange={(value) => setFormat(value as MacroFormat)}
