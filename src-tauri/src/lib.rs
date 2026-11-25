@@ -36,7 +36,10 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if matches!(event, WindowEvent::CloseRequested { .. }) {
-                window.state::<AppState>().shutdown();
+                // 独立会话窗口只是同一会话的第二个视图，关闭它不应断开连接
+                if !window.label().starts_with("session-") {
+                    window.state::<AppState>().shutdown();
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![
