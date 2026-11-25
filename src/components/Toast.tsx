@@ -17,7 +17,7 @@ export function Toast() {
         : 'border-sky-500/30 bg-toast-info/95 text-toast-info-fg'
 
   return createPortal(
-    <div className="pointer-events-none fixed inset-x-0 bottom-10 z-[70] flex justify-center px-4">
+    <div className="pointer-events-none fixed inset-x-0 top-10 z-[70] flex justify-center px-4">
       <div
         className={cx(
           'pointer-events-auto flex max-w-[760px] items-start gap-2 rounded-lg border px-3 py-2 text-xs shadow-xl shadow-black/60 backdrop-blur',

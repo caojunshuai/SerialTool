@@ -10,6 +10,8 @@ export function StatusBar() {
   const sessions = useStore((s) => s.sessions)
   const activeId = useStore((s) => s.activeSessionId)
   const statuses = useStore((s) => s.statuses)
+  const lineCounts = useStore((s) => s.lineCounts)
+  const settings = useStore((s) => s.settings)
   const notify = useStore((s) => s.notify)
 
   const session = sessions.find((item) => item.id === activeId) ?? null
@@ -17,6 +19,9 @@ export function StatusBar() {
   const status = activeId !== null ? statuses[activeId] : undefined
   const rx = status?.rxBytes ?? 0
   const tx = status?.txBytes ?? 0
+  const lineStat = activeId !== null ? lineCounts[activeId] : undefined
+  const lines = lineStat?.lines ?? 0
+  const rolled = lineStat?.rolled ?? false
   const dir = session?.sessionDir ?? status?.sessionDir ?? null
   const shortDir = dir ? dir.split(/[\\/]/).slice(-2).join('\\') : ''
 
@@ -47,6 +52,23 @@ export function StatusBar() {
       <span>
         TX <span className="text-zinc-300">{formatBytes(tx)}</span>
       </span>
+      {session && (
+        <span title="已接收行数 / 回滚上限">
+          行数{' '}
+          <span className="text-zinc-300">
+            {lines.toLocaleString('zh-CN')}
+          </span>
+          <span className="text-zinc-600"> / </span>
+          <span className="text-zinc-400">
+            {settings.maxLines.toLocaleString('zh-CN')}
+          </span>
+          {rolled && (
+            <span className="ml-1.5 rounded bg-amber-500/15 px-1 text-amber-300">
+              已回滚
+            </span>
+          )}
+        </span>
+      )}
       {session && sessions.length > 1 && (
         <>
           <span className="text-zinc-600">|</span>

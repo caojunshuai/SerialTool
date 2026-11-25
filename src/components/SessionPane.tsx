@@ -31,6 +31,7 @@ export function SessionPane({
   const settings = useStore((s) => s.settings)
   const updateSettings = useStore((s) => s.updateSettings)
   const setSessionStatus = useStore((s) => s.setSessionStatus)
+  const setSessionLines = useStore((s) => s.setSessionLines)
   const disconnectSession = useStore((s) => s.disconnectSession)
   const reconnectSession = useStore((s) => s.reconnectSession)
   const startRecording = useStore((s) => s.startRecording)
@@ -289,6 +290,9 @@ export function SessionPane({
             useStore.getState().terminalInput(sessionId, data)
           }
           onSearchResults={setSearchResult}
+          onLines={(lines, rolled) =>
+            setSessionLines(sessionId, lines, rolled)
+          }
         />
       </div>
 

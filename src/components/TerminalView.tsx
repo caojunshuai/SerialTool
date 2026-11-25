@@ -52,6 +52,8 @@ interface TerminalViewProps {
   localEcho: boolean
   onInput: (data: string) => void
   onSearchResults: (result: SearchResult) => void
+  /** 已接收行数与是否已触发回滚（滚出缓冲区的旧行被丢弃） */
+  onLines?: (lines: number, rolled: boolean) => void
 }
 
 const ALT_ON = /\x1b\[\?(?:1049|1047|47)h/
@@ -151,6 +153,16 @@ function stampText(date = new Date()): string {
   )}.${pad(date.getMilliseconds(), 3)}]`
 }
 
+function countNewlines(text: string): number {
+  let count = 0
+  let index = text.indexOf('\n')
+  while (index >= 0) {
+    count += 1
+    index = text.indexOf('\n', index + 1)
+  }
+  return count
+}
+
 export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
   function TerminalView(props, ref) {
     const hostRef = useRef<HTMLDivElement>(null)
@@ -204,6 +216,13 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
     const localEchoRef = useRef(props.localEcho)
     const onInputRef = useRef(props.onInput)
     const onResultsRef = useRef(props.onSearchResults)
+    const onLinesRef = useRef(props.onLines)
+    const lastLinesRef = useRef(-1)
+    const lastRolledRef = useRef(false)
+    /** 本次连接（或清空后）已接收的行数；只统计设备下行数据 */
+    const receivedLinesRef = useRef(0)
+    /** 回滚一旦发生就保持标记：增大回滚上限不会找回已丢弃的行 */
+    const rolledRef = useRef(false)
 
     useEffect(() => {
       onInputRef.current = props.onInput
@@ -211,6 +230,9 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
     useEffect(() => {
       onResultsRef.current = props.onSearchResults
     }, [props.onSearchResults])
+    useEffect(() => {
+      onLinesRef.current = props.onLines
+    }, [props.onLines])
     useEffect(() => {
       autoCopyRef.current = props.autoCopy
     }, [props.autoCopy])
@@ -455,6 +477,22 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
       }
 
       const paint = () => {
+        // 已接收行数只增不减；回滚标志看正常缓冲区的顶部是否已顶到底
+        const normal = term.buffer.normal
+        if (normal.baseY >= (term.options.scrollback ?? 0)) {
+          rolledRef.current = true
+        }
+        const rolled = rolledRef.current
+        const lines = receivedLinesRef.current
+        if (
+          lines !== lastLinesRef.current ||
+          rolled !== lastRolledRef.current
+        ) {
+          lastLinesRef.current = lines
+          lastRolledRef.current = rolled
+          onLinesRef.current?.(lines, rolled)
+        }
+
         const body = gutterBodyRef.current
         const cells = gutterCellsRef.current
         if (!body) return
@@ -766,6 +804,7 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
           write(text: string) {
             const term = termRef.current
             if (!term || !text) return
+            receivedLinesRef.current += countNewlines(text)
             // xterm 自己解析 alt screen，这里以它的缓冲区状态为准做校正，
             // 防止切换序列被拆包时误判
             altRef.current = term.buffer.active.type === 'alternate'
@@ -803,6 +842,8 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
           },
           clear() {
             cancelTail()
+            receivedLinesRef.current = 0
+            rolledRef.current = false
             for (const stamp of stampsRef.current) stamp.marker.dispose()
             stampsRef.current = []
             stampHeadRef.current = 0

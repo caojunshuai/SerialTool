@@ -55,6 +55,8 @@ interface AppStore {
   sessions: SessionMeta[]
   activeSessionId: number | null
   statuses: Record<number, StatusInfo>
+  /** 各会话已接收行数，以及终端是否已发生回滚 */
+  lineCounts: Record<number, { lines: number; rolled: boolean }>
   connectingProfileIds: string[]
 
   init: () => Promise<void>
@@ -65,6 +67,7 @@ interface AppStore {
   closeSession: (sessionId: number) => Promise<void>
   setActiveSession: (sessionId: number | null) => void
   setSessionStatus: (sessionId: number, status: StatusInfo) => void
+  setSessionLines: (sessionId: number, lines: number, rolled: boolean) => void
   setSessionConnection: (sessionId: number, connected: boolean) => void
   disconnectSession: (sessionId: number) => Promise<boolean>
   reconnectSession: (sessionId: number) => Promise<boolean>
@@ -111,6 +114,7 @@ export const useStore = create<AppStore>((set, get) => ({
   sessions: [],
   activeSessionId: null,
   statuses: {},
+  lineCounts: {},
   connectingProfileIds: [],
 
   async init() {
@@ -215,6 +219,8 @@ export const useStore = create<AppStore>((set, get) => ({
     const sessions = get().sessions.filter((item) => item.id !== sessionId)
     const statuses = { ...get().statuses }
     delete statuses[sessionId]
+    const lineCounts = { ...get().lineCounts }
+    delete lineCounts[sessionId]
     let active = get().activeSessionId
     if (active === sessionId) {
       active = sessions.length > 0 ? sessions[sessions.length - 1].id : null
@@ -222,6 +228,7 @@ export const useStore = create<AppStore>((set, get) => ({
     set({
       sessions,
       statuses,
+      lineCounts,
       activeSessionId: active,
       loopingMacroId: active === null ? null : get().loopingMacroId,
     })
@@ -237,6 +244,15 @@ export const useStore = create<AppStore>((set, get) => ({
   setSessionStatus(sessionId, status) {
     if (!get().sessions.some((s) => s.id === sessionId)) return
     set({ statuses: { ...get().statuses, [sessionId]: status } })
+  },
+
+  setSessionLines(sessionId, lines, rolled) {
+    if (!get().sessions.some((s) => s.id === sessionId)) return
+    const prev = get().lineCounts[sessionId]
+    if (prev && prev.lines === lines && prev.rolled === rolled) return
+    set({
+      lineCounts: { ...get().lineCounts, [sessionId]: { lines, rolled } },
+    })
   },
 
   setSessionConnection(sessionId, connected) {
