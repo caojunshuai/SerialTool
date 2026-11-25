@@ -132,12 +132,12 @@ const LIGHT_TERMINAL_THEME = {
 }
 
 const SEARCH_DECORATIONS_DARK = {
-  matchBackground: '#4a3c00',
-  matchBorder: '#a16207',
-  matchOverviewRuler: '#facc15',
-  activeMatchBackground: '#a16207',
+  matchBackground: 'rgb(48, 111, 188)',
+  matchBorder: 'rgba(160, 196, 236, 0.55)',
+  matchOverviewRuler: 'rgb(48, 111, 188)',
+  activeMatchBackground: 'rgb(48, 111, 188)',
   activeMatchBorder: '#fde047',
-  activeMatchColorOverviewRuler: '#fbbf24',
+  activeMatchColorOverviewRuler: '#fde047',
 }
 
 const SEARCH_DECORATIONS_LIGHT = {
@@ -186,6 +186,12 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
       row: number
       length: number
     } | null>(null)
+    /**
+     * 上一次搜索是否区分大小写。addon 的 shouldUpdateHighlighting 先记录
+     * lastSearchOptions 再和它比较，选项变化永远判定为「没变」，所以必须
+     * 自己发现变化后清掉装饰缓存，强制按新选项重新搜索。
+     */
+    const searchCaseRef = useRef<boolean | null>(null)
     const tailTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
       undefined,
     )
@@ -1021,6 +1027,14 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
               search.clearDecorations()
               return false
             }
+            // 大小写选项变化：清掉旧高亮和缓存，让 addon 重新匹配全部结果
+            if (
+              searchCaseRef.current !== null &&
+              searchCaseRef.current !== caseSensitive
+            ) {
+              search.clearDecorations()
+            }
+            searchCaseRef.current = caseSensitive
             suppressCopyRef.current = Date.now() + 400
             const options = {
               caseSensitive,
