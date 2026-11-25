@@ -1,3 +1,4 @@
+import { DEFAULT_SCROLLBACK } from './constants'
 import type {
   ConnectInfo,
   Macro,
@@ -46,7 +47,7 @@ interface Db {
 function seed(): Db {
   return {
     settings: {
-      maxLines: 20_000,
+      maxLines: DEFAULT_SCROLLBACK,
       autoCopy: true,
       logMode: 'text',
       recordTimestamps: true,

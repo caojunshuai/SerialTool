@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 
+import { clampScrollback, DEFAULT_SCROLLBACK } from './constants'
 import { migrateRules } from './defaultRules'
 import { appendLabel, appendSuffix, errorText } from './format'
 import { invoke } from './ipc'
@@ -25,7 +26,7 @@ export interface ToastMsg {
 }
 
 export const fallbackSettings: Settings = {
-  maxLines: 20_000,
+  maxLines: DEFAULT_SCROLLBACK,
   autoCopy: true,
   logMode: 'text',
   recordTimestamps: true,
@@ -114,9 +115,8 @@ export const useStore = create<AppStore>((set, get) => ({
     try {
       const boot = await invoke<Bootstrap>('bootstrap')
       const settings: Settings = { ...fallbackSettings, ...boot.settings }
-      settings.maxLines = Math.min(
-        50_000,
-        Math.max(1_000, settings.maxLines || fallbackSettings.maxLines),
+      settings.maxLines = clampScrollback(
+        settings.maxLines || DEFAULT_SCROLLBACK,
       )
       if (settings.logMode !== 'raw' && settings.logMode !== 'both') {
         settings.logMode = 'text'

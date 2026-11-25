@@ -4,6 +4,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
 
 import { copyText } from '../lib/clipboard'
+import { clampScrollback } from '../lib/constants'
 import {
   compileRules,
   LogEnhancer,
@@ -62,7 +63,6 @@ const PROMPT_TAIL =
 const SCREEN_IDLE_MS = 8000
 /** 行尾最多压这么久，等整行到齐再染色（提示符/按键回显几乎无感） */
 const TAIL_IDLE_MS = 20
-const MAX_SCROLLBACK = 50_000
 
 /** 时间戳列：[HH:MM:SS.mmm] */
 const STAMP_CHARS = 14
@@ -826,7 +826,3 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
   },
 )
 
-function clampScrollback(value: number): number {
-  if (!Number.isFinite(value)) return 20_000
-  return Math.min(MAX_SCROLLBACK, Math.max(1_000, Math.floor(value)))
-}

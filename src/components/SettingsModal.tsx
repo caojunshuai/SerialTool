@@ -11,7 +11,7 @@ import {
   Trash2,
 } from 'lucide-react'
 
-import { newId } from '../lib/constants'
+import { clampScrollback, MAX_SCROLLBACK, newId } from '../lib/constants'
 import { defaultRules } from '../lib/defaultRules'
 import {
   CUSTOM_FONT,
@@ -238,22 +238,21 @@ export function SettingsModal({
         {tab === 'terminal' && (
           <div className="space-y-4">
             <div className="grid grid-cols-2 gap-3">
-              <Field label="终端回滚行数" hint="最多 50000">
+              <Field
+                label="终端回滚行数"
+                hint={`最多 ${MAX_SCROLLBACK}（内存随行数增长）`}
+              >
                 <Input
                   type="number"
                   value={settings.maxLines}
                   min={1000}
-                  max={50000}
+                  max={MAX_SCROLLBACK}
                   step={1000}
                   onChange={(event) =>
                     updateSettings({
-                      maxLines: Math.min(
-                        50000,
-                        Math.max(
+                      maxLines: clampScrollback(
+                        Number(event.target.value.replace(/[^\d]/g, '')) ||
                           1000,
-                          Number(event.target.value.replace(/[^\d]/g, '')) ||
-                            1000,
-                        ),
                       ),
                     })
                   }
