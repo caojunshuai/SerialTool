@@ -49,8 +49,12 @@ function seed(): Db {
       maxLines: 20_000,
       autoCopy: true,
       logMode: 'text',
+      recordTimestamps: true,
+      recordDir: null,
       localEcho: false,
       fontSize: 13,
+      fontFamily: '',
+      sidebarWidth: 290,
       timestamps: true,
       enhance: true,
       lastProfileId: 'p-demo',
@@ -369,6 +373,21 @@ export async function mockInvoke<T>(
         { portName: 'COM7', label: 'COM7 — Silicon Labs CP210x (10C4:EA60)', kind: 'usb' },
       ] as unknown as T
 
+    case 'list_font_families':
+      return [
+        { name: 'Cascadia Code', monospaced: true },
+        { name: 'Cascadia Mono', monospaced: true },
+        { name: 'Consolas', monospaced: true },
+        { name: 'Courier New', monospaced: true },
+        { name: 'Fira Code', monospaced: true },
+        { name: 'JetBrains Mono', monospaced: true },
+        { name: 'Source Code Pro', monospaced: true },
+        { name: '更纱黑体 Mono', monospaced: true },
+        { name: 'Microsoft YaHei', monospaced: false },
+        { name: 'Segoe UI', monospaced: false },
+        { name: 'SimSun', monospaced: false },
+      ] as unknown as T
+
     case 'connect': {
       const profile = args.profile as Profile
       const session: MockSession = {
@@ -457,7 +476,9 @@ export async function mockInvoke<T>(
           d.getHours(),
         )}${p(d.getMinutes())}${p(d.getSeconds())}`
         session.recording = true
-        session.recordDir = session.port.replace(/[^\w.-]/g, '_')
+        const root = db.settings.recordDir?.trim()
+        const portDir = session.port.replace(/[^\w.-]/g, '_')
+        session.recordDir = root ? `${root}/${portDir}` : portDir
         session.recordStem = stem
       }
       const mode = db.settings.logMode ?? 'text'

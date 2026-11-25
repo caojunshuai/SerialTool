@@ -54,8 +54,16 @@ export interface Settings {
   autoCopy: boolean
   /** 点「录制」时写盘的内容：文本 / 原始字节 / 两者 */
   logMode: LogMode
+  /** 文本日志每行是否带时间戳 */
+  recordTimestamps: boolean
+  /** 录制保存根目录；null = 启动目录下的 record/ */
+  recordDir?: string | null
   localEcho: boolean
   fontSize: number
+  /** 终端字体（CSS font-family）；空 = 内置默认 */
+  fontFamily: string
+  /** 左侧栏宽度（px），可拖动调整 */
+  sidebarWidth: number
   /** 独立时间戳列：每行左侧显示接收时间；全屏 TUI 运行时自动隐藏 */
   timestamps: boolean
   /** 按规则给日志文本着色；全屏 TUI 运行时自动暂停 */

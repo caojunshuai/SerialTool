@@ -196,39 +196,65 @@ function renderLine(line: string, rules: CompiledRule[]): string {
 /**
  * ANSI 感知的染色。按行缓冲：整行到齐后再跑正则，避免串口分块把
  * `20:20:30:135` 这类 token 切断导致同一格式时高亮时不亮。
- * 行尾最多压 TAIL_IDLE 时间（由 TerminalView 空闲刷新），
- * 只有 \r 的进度条会按 \r 切段吐出，不会一直憋着。
+ * 行尾文本最多压 TAIL_IDLE 时间（由 TerminalView 空闲刷新）；行尾是空白、
+ * 或者只有 \r 的进度条，都会立刻吐出，提示符不会延迟显示。
+ * 行尾换行会一直扣到下一批内容到齐再写，光标不会先闪到下一行行首。
  */
 const MAX_TAIL = 4096
+
+/** 最后一个可见字符是空格或制表符（行尾可能还跟着完整的 SGR 复位序列） */
+function endsWithBlank(text: string): boolean {
+  if (!text) return false
+  const last = text.charCodeAt(text.length - 1)
+  // 绝大多数情况不用解析转义序列
+  if (last === 0x20 || last === 0x09) return true
+  const plain = stripAnsi(text)
+  return plain.endsWith(' ') || plain.endsWith('\t')
+}
 
 export class LogEnhancer {
   /** 当前行尚未输出的部分：等换行或空闲刷新时再染色输出 */
   private tail = ''
   /** 结尾处不完整的转义序列，等下一块补齐 */
   private pendingEscape = ''
+  /**
+   * 已经到齐、但还没写出去的行尾换行。设备常把回车回显和随后的输出/提示符
+   * 分成两次发，如果先把 \r\n 写出去，光标会在下一行行首单独渲染一帧（闪一下）。
+   * 扣到下一批内容（或显式刷新）时一起写，光标就直接落在新内容后面。
+   */
+  private pendingEol = ''
 
   reset() {
     this.tail = ''
     this.pendingEscape = ''
+    this.pendingEol = ''
   }
 
   hasTail(): boolean {
+    return this.tail.length > 0 || this.pendingEol.length > 0
+  }
+
+  /** 是否有未输出的行尾文本（空闲刷新只关心这个；挂起的换行要继续等下一批） */
+  hasText(): boolean {
     return this.tail.length > 0
   }
 
   /** 取出并染色当前行尾（提示符、空闲刷新、切换模式前调用） */
   takeTail(rules: CompiledRule[]): string {
-    if (!this.tail) return ''
+    const eol = this.pendingEol
+    this.pendingEol = ''
+    if (!this.tail) return eol
     const text = this.tail
     this.tail = ''
-    return renderLine(text, rules)
+    return eol + renderLine(text, rules)
   }
 
   push(text: string, rules: CompiledRule[]): string {
-    if (!text) return ''
-    // 顺序必须是：行尾文本 → 未完成的转义序列 → 新数据
+    if (!text && !this.pendingEol) return ''
+    // 顺序必须是：挂起的换行 → 行尾文本 → 未完成的转义序列 → 新数据
     // （转义序列是在行尾之后才出现的，拼反会把 SGR 参数漏成可见字符）
-    let buffer = this.tail + this.pendingEscape + text
+    let buffer = this.pendingEol + this.tail + this.pendingEscape + text
+    this.pendingEol = ''
     this.pendingEscape = ''
     this.tail = ''
 
@@ -246,11 +272,21 @@ export class LogEnhancer {
       buffer = buffer.slice(newline + 1)
     }
 
-    // 进度条只发 \r：把最后一个 \r 之前的内容先输出，避免一直攒着
-    const cr = buffer.lastIndexOf('\r')
-    if (cr >= 0) {
-      out += renderLine(buffer.slice(0, cr + 1), rules)
-      buffer = buffer.slice(cr + 1)
+    // 进度条用 \r 覆盖同一行：只有 \r 正好停在这批数据的末尾时才切段输出。
+    // 夹在中间的 \r 是「回到行首重画」（readline 补全后会这样重写提示符），
+    // 必须和后面的文字一起写，否则光标会先单独落到行首闪一下。
+    if (buffer.length > 1 && buffer.endsWith('\r')) {
+      out += renderLine(buffer, rules)
+      buffer = ''
+    }
+
+    // 行尾是空白就立刻输出：空白不可能是一个待续的高亮 token 的一部分，
+    // 而 shell 提示符（`root@host:~$ `）几乎都以空格结尾。如果提示符和前面的
+    // `\r\n` 分成两次写，终端会先在下一行行首渲染一帧光标，再跳到提示符末尾。
+    // 彩色提示符的空格后面常跟一个 SGR 复位序列，只看可见字符。
+    if (endsWithBlank(buffer)) {
+      out += renderLine(buffer, rules)
+      buffer = ''
     }
 
     // 超长且没有换行的行不要无限缓存
@@ -261,6 +297,15 @@ export class LogEnhancer {
     }
 
     this.tail = buffer
+    // 行尾换行先扣住，等下一批内容到了再一起写：只写 \r\n 的话，终端会先
+    // 把光标画到下一行行首；命令输出/提示符晚到几毫秒，看起来就是闪一下。
+    if (out.endsWith('\r\n')) {
+      this.pendingEol = '\r\n'
+      out = out.slice(0, -2)
+    } else if (out.endsWith('\n')) {
+      this.pendingEol = '\n'
+      out = out.slice(0, -1)
+    }
     return out
   }
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Plus, Terminal } from 'lucide-react'
 
 import { MacroModal } from './components/MacroModal'
@@ -13,6 +13,21 @@ import { Button, EmptyHint } from './components/ui'
 import { useStore } from './lib/store'
 import type { Macro, Profile } from './lib/types'
 
+const SIDEBAR_DEFAULT = 290
+const SIDEBAR_MIN = 240
+const SIDEBAR_MAX = 560
+/** 主区域至少保留的宽度 */
+const MAIN_MIN_WIDTH = 420
+
+function clampSidebarWidth(width: number): number {
+  const upper = Math.max(
+    SIDEBAR_MIN,
+    Math.min(SIDEBAR_MAX, window.innerWidth - MAIN_MIN_WIDTH),
+  )
+  const value = Number.isFinite(width) ? width : SIDEBAR_DEFAULT
+  return Math.round(Math.min(upper, Math.max(SIDEBAR_MIN, value)))
+}
+
 export default function App() {
   const ready = useStore((s) => s.ready)
   const init = useStore((s) => s.init)
@@ -22,6 +37,12 @@ export default function App() {
   const loopingId = useStore((s) => s.loopingMacroId)
   const setLooping = useStore((s) => s.setLooping)
   const sendMacro = useStore((s) => s.sendMacro)
+  const settingsWidth = useStore((s) => s.settings.sidebarWidth)
+  const updateSettings = useStore((s) => s.updateSettings)
+  const [sidebarWidth, setSidebarWidth] = useState(() =>
+    clampSidebarWidth(settingsWidth ?? SIDEBAR_DEFAULT),
+  )
+  const resizingRef = useRef(false)
 
   const [profileModal, setProfileModal] = useState<{
     open: boolean
@@ -36,6 +57,50 @@ export default function App() {
   useEffect(() => {
     void init()
   }, [init])
+
+  // 启动加载完配置后同步侧栏宽度；窗口变窄时收回到允许范围
+  useEffect(() => {
+    setSidebarWidth(clampSidebarWidth(settingsWidth ?? SIDEBAR_DEFAULT))
+  }, [settingsWidth])
+
+  useEffect(() => {
+    const onResize = () =>
+      setSidebarWidth((width) => clampSidebarWidth(width))
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+
+  const commitSidebarWidth = (width: number) => {
+    const next = clampSidebarWidth(width)
+    setSidebarWidth(next)
+    updateSettings({ sidebarWidth: next })
+  }
+
+  const startResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return
+    event.preventDefault()
+    resizingRef.current = true
+    event.currentTarget.setPointerCapture(event.pointerId)
+    document.body.style.cursor = 'col-resize'
+    document.body.style.userSelect = 'none'
+  }
+
+  const stopResize = () => {
+    resizingRef.current = false
+    document.body.style.cursor = ''
+    document.body.style.userSelect = ''
+  }
+
+  const moveResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!resizingRef.current) return
+    setSidebarWidth(clampSidebarWidth(event.clientX))
+  }
+
+  const endResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!resizingRef.current) return
+    commitSidebarWidth(event.clientX)
+    stopResize()
+  }
 
   // 循环发送跟随当前会话
   useEffect(() => {
@@ -91,12 +156,28 @@ export default function App() {
     <div className="flex h-full min-h-0 flex-col bg-[#282c34]">
       <div className="flex min-h-0 flex-1">
         <Sidebar
+          width={sidebarWidth}
           onOpenSettings={() => setSettingsOpen(true)}
           onEditProfile={(profile) =>
             setProfileModal({ open: true, profile })
           }
           onEditMacro={(macro) => setMacroModal({ open: true, macro })}
         />
+
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="调整侧栏宽度"
+          title="拖动调整宽度，双击复位"
+          onPointerDown={startResize}
+          onPointerMove={moveResize}
+          onPointerUp={endResize}
+          onPointerCancel={stopResize}
+          onDoubleClick={() => commitSidebarWidth(SIDEBAR_DEFAULT)}
+          className="group relative w-[6px] shrink-0 cursor-col-resize touch-none select-none"
+        >
+          <span className="absolute inset-y-0 left-[2px] w-px bg-white/10 transition-colors group-hover:bg-emerald-400/60" />
+        </div>
 
         <main className="flex min-w-0 flex-1 flex-col">
           <SessionTabs
@@ -111,13 +192,6 @@ export default function App() {
                   className="w-full max-w-[420px]"
                   icon={<Terminal size={22} />}
                   title="还没有打开的连接"
-                  description={
-                    <>
-                      从左侧「连接配置」点击一个串口开始，
-                      <br />
-                      打开的会话会出现在顶部标签栏。
-                    </>
-                  }
                   action={
                     <Button
                       variant="primary"

@@ -13,6 +13,14 @@ use tauri::{AppHandle, Emitter};
 use crate::demo::{DemoReader, DemoWriter, DEMO_PORT};
 use crate::model::{Connection, Counters, Profile};
 
+/// 终端文本合批窗口。从这批数据的第一个字节开始计时（不是从上次推送之后），
+/// 这样一次读到的回显和紧随其后的输出能落进同一个事件，前端只渲染一次。
+const BATCH_MS: u64 = 8;
+/// 数据正好停在行尾（\r / \n）时多等一会儿：串口终端经常把回车回显和
+/// 命令输出/提示符分成两次写，立刻推送只含 \r\n 的事件会让光标先在下一行
+/// 行首单独渲染一帧（看起来闪一下），等输出到齐再一起推就没有这一帧。
+const BATCH_LINE_MS: u64 = 30;
+
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct LogLine {
@@ -103,6 +111,8 @@ impl WriterHandle {
 pub struct SessionLogger {
     raw: Option<BufWriter<File>>,
     text: Option<BufWriter<File>>,
+    /// 文本日志每行是否带「时间戳 」前缀
+    timestamps: bool,
     pub dir: String,
     pub text_path: Option<String>,
     pub raw_path: Option<String>,
@@ -128,9 +138,15 @@ fn safe_component(value: &str) -> String {
 }
 
 impl SessionLogger {
-    /// 按端口聚合目录（sessions/COM6/），文件名用本次开始时间。
-    /// mode: text / raw / both；文本日志只写「时间戳 + 收到的一行」。
-    pub fn create(root: &Path, port: &str, mode: &str) -> std::io::Result<Self> {
+    /// 按端口聚合目录（<root>/COM6/），文件名用本次开始时间。
+    /// mode: text / raw / both；文本日志只写「时间戳 + 收到的一行」，
+    /// timestamps 为 false 时只写收到的一行。
+    pub fn create(
+        root: &Path,
+        port: &str,
+        mode: &str,
+        timestamps: bool,
+    ) -> std::io::Result<Self> {
         let dir_path = root.join(safe_component(port));
         std::fs::create_dir_all(&dir_path)?;
         let base = Local::now().format("%Y%m%d-%H%M%S").to_string();
@@ -147,6 +163,7 @@ impl SessionLogger {
                 let mut logger = Self {
                     raw: None,
                     text: None,
+                    timestamps,
                     dir: dir_path.to_string_lossy().to_string(),
                     text_path: None,
                     raw_path: None,
@@ -173,9 +190,14 @@ impl SessionLogger {
     }
 
     /// 一行一条：`2026-11-24 21:01:25.000 <设备输出>`
+    /// 关闭时间戳时只写 `<设备输出>`。
     pub fn write_line(&mut self, ts: &str, text: &str) {
         if let Some(writer) = self.text.as_mut() {
-            let _ = writeln!(writer, "{ts} {text}");
+            let _ = if self.timestamps {
+                writeln!(writer, "{ts} {text}")
+            } else {
+                writeln!(writer, "{text}")
+            };
         }
     }
 
@@ -440,6 +462,7 @@ fn spawn_reader(
             let mut splitter = LineSplitter::default();
             let mut terminal_text = String::new();
             let mut last_emit = Instant::now();
+            let mut pending_since: Option<Instant> = None;
             let mut buf = [0u8; 16 * 1024];
 
             let flush = |terminal_text: &mut String| {
@@ -470,6 +493,9 @@ fn spawn_reader(
                         }
                         let text = decoder.push(bytes);
                         if !text.is_empty() {
+                            if pending_since.is_none() {
+                                pending_since = Some(Instant::now());
+                            }
                             terminal_text.push_str(&text);
                             // 行切分只为会话日志服务，终端拿完整原始文本
                             let mut raw_lines = Vec::with_capacity(4);
@@ -505,8 +531,23 @@ fn spawn_reader(
                     }
                 }
 
+                // 合批：窗口从这批的第一个字节算起；停在行尾时多等一会儿，
+                // 让回车回显和随后的命令输出/提示符一起送给前端
+                if let Some(since) = pending_since {
+                    let hold = if terminal_text.ends_with('\n')
+                        || terminal_text.ends_with('\r')
+                    {
+                        Duration::from_millis(BATCH_LINE_MS)
+                    } else {
+                        Duration::from_millis(BATCH_MS)
+                    };
+                    if since.elapsed() >= hold {
+                        flush(&mut terminal_text);
+                        pending_since = None;
+                    }
+                }
+
                 if last_emit.elapsed() >= Duration::from_millis(8) {
-                    flush(&mut terminal_text);
                     if let Ok(mut slot) = session.lock() {
                         if let Some(logger) = slot.as_mut() {
                             logger.flush();

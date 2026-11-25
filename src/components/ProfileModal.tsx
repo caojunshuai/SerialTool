@@ -76,7 +76,6 @@ export function ProfileModal({
     <Modal
       open={open}
       title={profile ? '编辑连接配置' : '新建连接配置'}
-      subtitle="保存后可一键切换，参数在连接前可随时修改"
       onClose={onClose}
       width={620}
       footer={
@@ -99,7 +98,7 @@ export function ProfileModal({
           />
         </Field>
 
-        <Field label="串口" hint="USB 转串口会自动识别型号" className="col-span-2">
+        <Field label="串口" className="col-span-2">
           <div className="flex gap-2">
             <Select
               value={form.portName}
@@ -109,7 +108,6 @@ export function ProfileModal({
             />
             <Button
               onClick={() => void refreshPorts()}
-              title="刷新串口列表"
               className="shrink-0"
             >
               <RefreshCw size={13} />
@@ -118,7 +116,7 @@ export function ProfileModal({
           </div>
         </Field>
 
-        <Field label="波特率" hint="可输入任意值">
+        <Field label="波特率">
           <Input
             list="profile-baud-rates"
             value={form.baudRate || ''}
@@ -195,13 +193,11 @@ export function ProfileModal({
             checked={form.dtr}
             onChange={(value) => patch({ dtr: value })}
             label="DTR"
-            description="连接时拉高数据终端就绪引脚"
           />
           <Toggle
             checked={form.rts}
             onChange={(value) => patch({ rts: value })}
             label="RTS"
-            description="连接时拉高请求发送引脚"
           />
         </div>
 
@@ -210,7 +206,6 @@ export function ProfileModal({
             checked={form.interactive}
             onChange={(value) => patch({ interactive: value })}
             label="交互式终端"
-            description="开启后键盘输入会发送到设备；纯日志设备关闭可避免误发指令"
           />
         </div>
       </div>

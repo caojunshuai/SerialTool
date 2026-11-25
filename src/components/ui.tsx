@@ -97,6 +97,7 @@ export function Select({
   disabled,
   title,
   placeholder,
+  searchable,
 }: {
   value: string
   options: SelectOption[]
@@ -105,8 +106,11 @@ export function Select({
   disabled?: boolean
   title?: string
   placeholder?: string
+  /** 选项多时（如本机字体）在弹层顶部加搜索框 */
+  searchable?: boolean
 }) {
   const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
   const [rect, setRect] = useState<{
     left: number
     top: number
@@ -116,18 +120,28 @@ export function Select({
   const menuRef = useRef<HTMLDivElement>(null)
 
   const current = options.find((option) => option.value === value)
+  const visible =
+    searchable && query.trim()
+      ? options.filter((option) =>
+          option.label.toLowerCase().includes(query.trim().toLowerCase()),
+        )
+      : options
 
   const openMenu = () => {
     const el = triggerRef.current
     if (!el) return
     const bound = el.getBoundingClientRect()
-    const menuHeight = Math.min(options.length * 30 + 8, 280)
+    const menuHeight = Math.min(
+      options.length * 30 + 8 + (searchable ? 36 : 0),
+      280,
+    )
     const openUp = bound.bottom + menuHeight + 8 > window.innerHeight
     setRect({
       left: Math.min(bound.left, window.innerWidth - 220),
       top: openUp ? bound.top - menuHeight - 4 : bound.bottom + 4,
       width: Math.max(bound.width, 150),
     })
+    setQuery('')
     setOpen(true)
   }
 
@@ -140,6 +154,17 @@ export function Select({
       if (triggerRef.current?.contains(target)) return
       close()
     }
+    // 终端输出会不停滚自己的 viewport，捕获阶段的 scroll 一响就关闭；
+    // 只有触发按钮所在容器滚动（菜单会错位）才需要关，菜单/终端自身滚动忽略。
+    const onScroll = (event: Event) => {
+      const target = event.target
+      if (!(target instanceof Element)) {
+        close()
+        return
+      }
+      if (menuRef.current?.contains(target)) return
+      if (triggerRef.current && target.contains(triggerRef.current)) close()
+    }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.stopPropagation()
@@ -148,10 +173,10 @@ export function Select({
       }
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault()
-        const index = options.findIndex((option) => option.value === value)
+        const index = visible.findIndex((option) => option.value === value)
         const step = event.key === 'ArrowDown' ? 1 : -1
         const next =
-          options[(index + step + options.length) % options.length]
+          visible[(index + step + visible.length) % visible.length]
         if (next) onChange(next.value)
         return
       }
@@ -162,13 +187,24 @@ export function Select({
     }
     window.addEventListener('mousedown', onPointerDown)
     window.addEventListener('keydown', onKeyDown, true)
-    window.addEventListener('resize', close)
-    window.addEventListener('scroll', close, true)
+    // 个别环境会发尺寸没变的 resize，只有真的变了才需要挪菜单
+    const startWidth = window.innerWidth
+    const startHeight = window.innerHeight
+    const onResize = () => {
+      if (
+        window.innerWidth !== startWidth ||
+        window.innerHeight !== startHeight
+      ) {
+        close()
+      }
+    }
+    window.addEventListener('resize', onResize)
+    window.addEventListener('scroll', onScroll, true)
     return () => {
       window.removeEventListener('mousedown', onPointerDown)
       window.removeEventListener('keydown', onKeyDown, true)
-      window.removeEventListener('resize', close)
-      window.removeEventListener('scroll', close, true)
+      window.removeEventListener('resize', onResize)
+      window.removeEventListener('scroll', onScroll, true)
     }
   }, [open, options, value, onChange])
 
@@ -208,30 +244,53 @@ export function Select({
               minWidth: rect.width,
               zIndex: 90,
             }}
-            className="max-h-[280px] overflow-y-auto rounded-md border border-white/10 bg-[#2c313a] p-1 shadow-2xl shadow-black/70"
+            className="rounded-md border border-white/10 bg-[#2c313a] p-1 shadow-2xl shadow-black/70"
           >
-            {options.map((option) => {
-              const selected = option.value === value
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  onClick={() => {
-                    onChange(option.value)
-                    setOpen(false)
-                  }}
-                  className={cx(
-                    'flex w-full items-center justify-between gap-3 whitespace-nowrap rounded px-2 py-1.5 text-left text-xs transition-colors',
-                    selected
-                      ? 'bg-emerald-500/10 text-emerald-300'
-                      : 'text-zinc-300 hover:bg-white/[0.07] hover:text-zinc-100',
-                  )}
-                >
-                  <span className="truncate">{option.label}</span>
-                  {selected && <Check size={12} className="shrink-0" />}
-                </button>
-              )
-            })}
+            {searchable && (
+              <input
+                autoFocus
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="搜索"
+                spellCheck={false}
+                className="mb-1 h-7 w-full rounded border border-white/10 bg-black/30 px-2 text-xs text-zinc-100 outline-none placeholder:text-zinc-500 focus:border-emerald-400/60"
+              />
+            )}
+            <div
+              className={
+                searchable
+                  ? 'max-h-[236px] overflow-y-auto'
+                  : 'max-h-[272px] overflow-y-auto'
+              }
+            >
+              {visible.map((option) => {
+                const selected = option.value === value
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    onClick={() => {
+                      onChange(option.value)
+                      setOpen(false)
+                    }}
+                    className={cx(
+                      'flex w-full items-center justify-between gap-3 whitespace-nowrap rounded px-2 py-1.5 text-left text-xs transition-colors',
+                      selected
+                        ? 'bg-emerald-500/10 text-emerald-300'
+                        : 'text-zinc-300 hover:bg-white/[0.07] hover:text-zinc-100',
+                    )}
+                  >
+                    <span className="truncate">{option.label}</span>
+                    {selected && <Check size={12} className="shrink-0" />}
+                  </button>
+                )
+              })}
+              {visible.length === 0 && (
+                <div className="px-2 py-1.5 text-xs text-zinc-500">
+                  无匹配
+                </div>
+              )}
+            </div>
           </div>,
           document.body,
         )}
@@ -311,6 +370,7 @@ export function Modal({
   children,
   footer,
   width = 560,
+  bodyClassName,
 }: {
   open: boolean
   title: string
@@ -319,6 +379,8 @@ export function Modal({
   children: ReactNode
   footer?: ReactNode
   width?: number
+  /** 替换默认的正文容器样式（需要自定义布局时用，比如设置页的侧边栏） */
+  bodyClassName?: string
 }) {
   useEffect(() => {
     if (!open) return
@@ -356,7 +418,13 @@ export function Modal({
             <X size={15} />
           </IconButton>
         </div>
-        <div className="max-h-[68vh] overflow-y-auto px-5 py-4">{children}</div>
+        <div
+          className={
+            bodyClassName ?? 'max-h-[68vh] overflow-y-auto px-5 py-4'
+          }
+        >
+          {children}
+        </div>
         {footer && (
           <div className="flex items-center justify-end gap-2 border-t border-white/10 bg-black/20 px-5 py-3">
             {footer}

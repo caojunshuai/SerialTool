@@ -10,6 +10,7 @@ import {
   stripAnsi,
   type CompiledRule,
 } from '../lib/enhance'
+import { DEFAULT_FONT_FAMILY } from '../lib/fonts'
 import type { HighlightRule } from '../lib/types'
 
 export interface SearchResult {
@@ -39,6 +40,7 @@ export interface TerminalHandle {
 
 interface TerminalViewProps {
   fontSize: number
+  fontFamily: string
   scrollback: number
   enhance: boolean
   timestamps: boolean
@@ -49,9 +51,6 @@ interface TerminalViewProps {
   onInput: (data: string) => void
   onSearchResults: (result: SearchResult) => void
 }
-
-const FONT_FAMILY =
-  '"Cascadia Mono", "JetBrains Mono", Consolas, "Microsoft YaHei", monospace'
 
 const ALT_ON = /\x1b\[\?(?:1049|1047|47)h/
 const ALT_OFF = /\x1b\[\?(?:1049|1047|47)l/
@@ -129,6 +128,9 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
     const syncRef = useRef<() => void>(() => {})
 
     const enhanceRef = useRef(props.enhance)
+    const fontFamilyRef = useRef(
+      props.fontFamily.trim() || DEFAULT_FONT_FAMILY,
+    )
     const rulesRef = useRef<CompiledRule[]>([])
     const autoCopyRef = useRef(props.autoCopy)
     const localEchoRef = useRef(props.localEcho)
@@ -180,6 +182,23 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
     useEffect(() => {
       const term = termRef.current
       if (!term) return
+      const family = props.fontFamily.trim() || DEFAULT_FONT_FAMILY
+      fontFamilyRef.current = family
+      term.options.fontFamily = family
+      const raf = requestAnimationFrame(() => {
+        measureRef.current()
+        try {
+          fitRef.current?.fit()
+        } catch {
+          /* noop */
+        }
+        paintRef.current()
+      })
+      return () => cancelAnimationFrame(raf)
+    }, [props.fontFamily])
+    useEffect(() => {
+      const term = termRef.current
+      if (!term) return
       term.options.fontSize = props.fontSize
       const raf = requestAnimationFrame(() => {
         measureRef.current()
@@ -201,7 +220,7 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
       const host = hostRef.current
       if (!host) return
       const term = new Terminal({
-        fontFamily: FONT_FAMILY,
+        fontFamily: fontFamilyRef.current,
         fontSize: props.fontSize,
         lineHeight: 1.25,
         cursorBlink: true,
@@ -337,7 +356,7 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
 
         gutter.style.width = `${Math.ceil(cellW * STAMP_CHARS) + STAMP_GAP}px`
         body.style.top = `${Math.max(0, screenTop)}px`
-        body.style.fontFamily = FONT_FAMILY
+        body.style.fontFamily = fontFamilyRef.current
 
         const cells = gutterCellsRef.current
         if (cells.length !== term.rows) {
@@ -586,6 +605,15 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
         const flushTail = (onDone?: () => void) => {
           const term = termRef.current
           if (!term) return
+          // 只挂着换行时先别写：等下一批内容一起输出，否则光标会先闪到下一行行首
+          if (
+            !altRef.current &&
+            !screenRef.current &&
+            !enhancerRef.current.hasText()
+          ) {
+            onDone?.()
+            return
+          }
           const tail = takeTail()
           if (tail) term.write(tail, onDone)
           else onDone?.()
@@ -701,11 +729,14 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
             const term = termRef.current
             if (!term) return
             cancelTail()
-            // 先放出暂存的行尾，光标位置才准
+            // 先放出暂存的换行/行尾，光标位置才准；写完再按实际列号决定要不要换行
             const tail = takeTail()
-            if (tail) term.write(tail)
-            const prefix = tail || term.buffer.active.cursorX > 0 ? '\r\n' : ''
-            writeStream(prefix + text + '\r\n', () => syncRef.current())
+            const rest = () => {
+              const prefix = term.buffer.active.cursorX > 0 ? '\r\n' : ''
+              writeStream(prefix + text + '\r\n', () => syncRef.current())
+            }
+            if (tail) term.write(tail, rest)
+            else rest()
           },
           clear() {
             cancelTail()

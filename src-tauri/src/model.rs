@@ -77,8 +77,16 @@ pub struct Settings {
     pub auto_copy: bool,
     /// 会话录制内容：text（默认）/ raw / both
     pub log_mode: String,
+    /// 文本日志每行是否带时间戳
+    pub record_timestamps: bool,
+    /// 录制保存根目录；None / 空 = 启动目录下的 record/
+    pub record_dir: Option<String>,
     pub local_echo: bool,
     pub font_size: u32,
+    /// 终端字体（CSS font-family）；空 = 内置默认
+    pub font_family: String,
+    /// 左侧栏宽度（px）
+    pub sidebar_width: u32,
     /// 独立时间戳列
     pub timestamps: bool,
     /// 规则高亮
@@ -94,8 +102,12 @@ impl Default for Settings {
             max_lines: 20_000,
             auto_copy: true,
             log_mode: "text".into(),
+            record_timestamps: true,
+            record_dir: None,
             local_echo: false,
             font_size: 13,
+            font_family: String::new(),
+            sidebar_width: 290,
             timestamps: true,
             enhance: true,
             last_profile_id: None,

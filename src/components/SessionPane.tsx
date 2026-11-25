@@ -276,6 +276,7 @@ export function SessionPane({
         <TerminalView
           ref={termRef}
           fontSize={settings.fontSize}
+          fontFamily={settings.fontFamily}
           scrollback={settings.maxLines}
           enhance={settings.enhance}
           timestamps={settings.timestamps}

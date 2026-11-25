@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 
 import { newId } from '../lib/constants'
-import { appendLabel } from '../lib/format'
 import { useStore } from '../lib/store'
 import type { AppendMode, Macro, MacroFormat } from '../lib/types'
 import { Button, Field, Input, Modal, Select, Toggle } from './ui'
@@ -55,7 +54,6 @@ export function MacroModal({
     <Modal
       open={open}
       title={macro ? '编辑快捷命令' : '新建快捷命令'}
-      subtitle="点击侧栏命令即可发送；Ctrl+1~9 发送前 9 条"
       onClose={onClose}
       width={600}
       footer={
@@ -108,9 +106,7 @@ export function MacroModal({
         <Field
           label="命令内容"
           hint={
-            form.format === 'hex'
-              ? '支持 01 02 0A 或 01020A'
-              : `实际发送：内容 + ${appendLabel(form.append) || '（无结尾）'}`
+            form.format === 'hex' ? '支持 01 02 0A 或 01020A' : undefined
           }
           className="col-span-2"
         >
@@ -135,7 +131,6 @@ export function MacroModal({
               patch({ loopMs: value ? 1000 : null })
             }
             label="循环发送"
-            description="按固定间隔重复发送，适合心跳/轮询场景"
           />
           {loopEnabled && (
             <div className="mt-2 flex items-center gap-2 pl-11">

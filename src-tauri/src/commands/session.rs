@@ -3,6 +3,7 @@
 //! 生命周期：connect 创建会话（live 连接）→ disconnect 关闭串口但保留会话/标签
 //! → reconnect 用会话保存的配置重新打开 → close_session 彻底移除。
 
+use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
 use serde::Serialize;
@@ -152,7 +153,14 @@ pub async fn start_recording(
 ) -> Result<RecordingInfo, String> {
     let mut inner = state.inner.lock().unwrap();
     let settings = inner.settings.clone();
-    let root = state.paths.record_dir.clone();
+    // 设置里选了保存目录就用它，否则用启动目录下的 record/
+    let root = settings
+        .record_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| state.paths.record_dir.clone());
     let record = inner
         .sessions
         .get_mut(&session_id)
@@ -171,8 +179,13 @@ pub async fn start_recording(
                 raw_path: logger.raw_path.clone(),
             }
         } else {
-            let logger = SessionLogger::create(&root, &profile.port_name, &settings.log_mode)
-                .map_err(|err| format!("创建日志失败: {err}"))?;
+            let logger = SessionLogger::create(
+                &root,
+                &profile.port_name,
+                &settings.log_mode,
+                settings.record_timestamps,
+            )
+            .map_err(|err| format!("创建日志失败: {err}"))?;
             let info = RecordingInfo {
                 dir: logger.dir.clone(),
                 text_path: logger.text_path.clone(),

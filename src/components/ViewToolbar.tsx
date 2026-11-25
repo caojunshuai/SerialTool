@@ -65,11 +65,6 @@ export function ViewToolbar(props: ViewToolbarProps) {
       <button
         type="button"
         onClick={props.onToggleConnection}
-        title={
-          props.connected
-            ? '关闭串口，保留标签和历史；可再次连接'
-            : '用会话保存的配置重新打开串口'
-        }
         className={cx(
           'flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[11px] transition-colors',
           props.connected
@@ -82,10 +77,7 @@ export function ViewToolbar(props: ViewToolbarProps) {
       </button>
 
       {props.connected && props.readOnly && (
-        <span
-          title="连接配置里关闭了交互式终端，键盘输入不会发给设备"
-          className="flex h-7 shrink-0 items-center gap-1 rounded-md border border-amber-500/20 bg-amber-500/10 px-1.5 text-[10px] text-amber-300"
-        >
+        <span className="flex h-7 shrink-0 items-center gap-1 rounded-md border border-amber-500/20 bg-amber-500/10 px-1.5 text-[10px] text-amber-300">
           <Lock size={10} />
           只读
         </span>
@@ -95,11 +87,6 @@ export function ViewToolbar(props: ViewToolbarProps) {
         type="button"
         onClick={props.onToggleRecording}
         disabled={!props.connected}
-        title={
-          props.recording
-            ? '停止录制，日志文件按端口分目录、以开始时间命名'
-            : '开始录制：写入当前会话日志（内容在设置里选文本/原始字节）'
-        }
         className={cx(
           'flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[11px] transition-colors disabled:cursor-not-allowed disabled:opacity-40',
           props.recording
@@ -192,7 +179,6 @@ export function ViewToolbar(props: ViewToolbarProps) {
       <button
         type="button"
         onClick={props.onToggleTimestamps}
-        title="每行左侧独立显示接收时间，不受设备输出影响；全屏程序运行时自动隐藏"
         className={cx(
           'flex h-7 items-center gap-1.5 rounded-md px-2 text-[11px] transition-colors',
           props.timestamps
@@ -207,7 +193,6 @@ export function ViewToolbar(props: ViewToolbarProps) {
       <button
         type="button"
         onClick={props.onToggleEnhance}
-        title="按高亮规则给日志文本着色；全屏程序运行时自动暂停"
         className={cx(
           'flex h-7 items-center gap-1.5 rounded-md px-2 text-[11px] transition-colors',
           props.enhance
@@ -222,7 +207,6 @@ export function ViewToolbar(props: ViewToolbarProps) {
       <button
         type="button"
         onClick={props.onToggleLocalEcho}
-        title="设备不回显时打开（运行 vi 等全屏程序请关闭）"
         className={cx(
           'flex h-7 items-center gap-1.5 rounded-md px-2 text-[11px] transition-colors',
           props.localEcho

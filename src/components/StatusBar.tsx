@@ -95,10 +95,6 @@ export function StatusBar() {
           </span>
         </>
       )}
-      <div className="flex-1" />
-      <span className="hidden text-zinc-400 md:inline">
-        Ctrl+F 搜索 · Ctrl+1~9 快捷发送
-      </span>
     </div>
   )
 }

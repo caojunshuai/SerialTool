@@ -67,9 +67,7 @@ export function SendBar({
         onChange={(event) => setText(event.target.value)}
         onKeyDown={onKeyDown}
         spellCheck={false}
-        placeholder={
-          enabled ? '输入要发送的数据，Enter 发送，↑↓ 翻历史' : '连接已关闭'
-        }
+        placeholder={enabled ? '输入要发送的数据' : '连接已关闭'}
         className="min-w-0 flex-1 font-mono"
       />
       <Select

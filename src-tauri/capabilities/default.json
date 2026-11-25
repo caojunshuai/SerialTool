@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Default capability for the main window",
   "windows": ["main", "session-*"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "dialog:default"]
 }

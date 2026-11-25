@@ -221,10 +221,12 @@ function MacroCard({ macro, onEdit }: { macro: Macro; onEdit: () => void }) {
 }
 
 export function Sidebar({
+  width,
   onOpenSettings,
   onEditProfile,
   onEditMacro,
 }: {
+  width: number
   onOpenSettings: () => void
   onEditProfile: (profile: Profile | null) => void
   onEditMacro: (macro: Macro | null) => void
@@ -233,7 +235,10 @@ export function Sidebar({
   const macros = useStore((s) => s.macros)
 
   return (
-    <aside className="flex w-[290px] shrink-0 flex-col border-r border-white/10 bg-[#21252b]">
+    <aside
+      style={{ width }}
+      className="flex shrink-0 flex-col bg-[#21252b]"
+    >
       <div className="flex h-10 shrink-0 items-center justify-between border-b border-white/5 px-3">
         <div className="flex select-none items-center gap-2">
           <div className="grid h-5 w-5 place-items-center rounded bg-gradient-to-br from-emerald-400 to-sky-500 text-[9px] font-black text-[#04131a]">
@@ -259,7 +264,6 @@ export function Sidebar({
             compact
             icon={<Plug size={15} />}
             title="还没有连接配置"
-            description="点右上角 + 新建一个串口连接"
           />
         ) : (
           profiles.map((profile) => (
@@ -284,7 +288,6 @@ export function Sidebar({
             compact
             icon={<Zap size={15} />}
             title="还没有快捷命令"
-            description="把常用命令存这里，一键发送"
           />
         ) : (
           macros.map((macro) => (
@@ -295,10 +298,6 @@ export function Sidebar({
             />
           ))
         )}
-      </div>
-
-      <div className="shrink-0 border-t border-white/10 px-3 py-2 text-[10px] leading-relaxed text-zinc-400">
-        点击配置打开会话 · 会话在顶部标签切换（Ctrl+Tab）
       </div>
     </aside>
   )
