@@ -149,16 +149,42 @@ const SEARCH_DECORATIONS_LIGHT = {
   activeMatchColorOverviewRuler: '#b7791f',
 }
 
-interface LineStamp {
+interface RowStamp {
   marker: IMarker
-  text: string
+  epoch: number
 }
+
+/**
+ * 老行压缩后的时间戳块：只有一个锚点 marker 跟着回滚移动，
+ * 块内每行只占 8 字节（0 表示该行没有内容、不打时间戳）。
+ * 锚点放在块尾：回滚裁剪从前往后丢行，只要块尾还在，块里剩下的行都还有时间戳。
+ */
+interface StampBlock {
+  marker: IMarker
+  stamps: Float64Array
+}
+
+/** 可见屏幕附近保留逐行 marker，屏幕程序插入/删除行时行号由 xterm 精确维护 */
+const RECENT_STAMP_ROWS = 256
+/** 老行每块行数：块内时间戳按连续行下标存，锚点数量是行数的 1/256 */
+const STAMP_BLOCK_ROWS = 256
 
 function stampText(date = new Date()): string {
   const pad = (value: number, width = 2) => String(value).padStart(width, '0')
   return `[${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(
     date.getSeconds(),
   )}.${pad(date.getMilliseconds(), 3)}]`
+}
+
+/** 同一批数据行共享同一毫秒时间戳，缓存一次格式化结果 */
+let stampCacheMs = -1
+let stampCacheText = ''
+
+function stampTextAt(epoch: number): string {
+  if (epoch === stampCacheMs) return stampCacheText
+  stampCacheMs = epoch
+  stampCacheText = stampText(new Date(epoch))
+  return stampCacheText
 }
 
 function countNewlines(text: string): number {
@@ -201,8 +227,9 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
     const lastScreenAtRef = useRef(0)
     const suppressCopyRef = useRef(0)
 
-    /** 每个缓冲区行的接收时间（marker 会跟随滚屏/裁剪自动移动） */
-    const stampsRef = useRef<LineStamp[]>([])
+    /** 每行接收时间：近期行用 marker 精确定位，老行滚出可见区后压成块 */
+    const stampsRef = useRef<RowStamp[]>([])
+    const blocksRef = useRef<StampBlock[]>([])
     /** stampsRef 里已经失效（滚出缓冲区）的前缀长度 */
     const stampHeadRef = useRef(0)
     const lastStampLineRef = useRef(-1)
@@ -416,14 +443,61 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
         return lo
       }
 
+      /** 已滚出缓冲区（marker 被 xterm 释放）的块直接丢掉 */
+      const pruneBlocks = () => {
+        const blocks = blocksRef.current
+        if (blocks.length === 0) return
+        let write = 0
+        for (let read = 0; read < blocks.length; read += 1) {
+          const block = blocks[read]
+          if (block.marker.isDisposed) continue
+          blocks[write] = block
+          write += 1
+        }
+        blocks.length = write
+      }
+
+      /** 块首行 = 锚点行号 - (块长度 - 1) */
+      const blockStart = (block: StampBlock): number =>
+        block.marker.line - (block.stamps.length - 1)
+
+      /** 返回最后一个首行 <= abs 的块 */
+      const findBlockIndex = (abs: number): number => {
+        const blocks = blocksRef.current
+        let lo = 0
+        let hi = blocks.length - 1
+        let found = -1
+        while (lo <= hi) {
+          const mid = (lo + hi) >> 1
+          if (blockStart(blocks[mid]) <= abs) {
+            found = mid
+            lo = mid + 1
+          } else {
+            hi = mid - 1
+          }
+        }
+        return found
+      }
+
+      const blockStampAt = (abs: number): number => {
+        const index = findBlockIndex(abs)
+        if (index < 0) return 0
+        const block = blocksRef.current[index]
+        if (block.marker.isDisposed) return 0
+        const offset = abs - blockStart(block)
+        if (offset < 0 || offset >= block.stamps.length) return 0
+        return block.stamps[offset]
+      }
+
       const hasStamp = (abs: number): boolean => {
         const stamps = stampsRef.current
         const index = findStamp(abs)
-        return index < stamps.length && stamps[index].marker.line === abs
+        if (index < stamps.length && stamps[index].marker.line === abs) return true
+        return blockStampAt(abs) !== 0
       }
 
       /** 屏幕程序会重绘上面的行，必须按行号插入，保持 stamps 有序 */
-      const insertStamp = (stamp: LineStamp) => {
+      const insertStamp = (stamp: RowStamp) => {
         const stamps = stampsRef.current
         const line = stamp.marker.line
         if (stamps.length === 0 || stamps[stamps.length - 1].marker.line < line) {
@@ -431,6 +505,62 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
           return
         }
         stamps.splice(findStamp(line), 0, stamp)
+      }
+
+      /**
+       * 滚出可见区、已经不会再被屏幕程序改写的行，压成「一个锚点 + 数值数组」。
+       * 保留最近 RECENT_STAMP_ROWS 行的逐行 marker，屏幕上方的重绘 / 插删行
+       * 仍然按 xterm 的实时行号走。
+       */
+      const compactStamps = (current: number) => {
+        const stamps = stampsRef.current
+        let head = stampHeadRef.current
+        while (head < stamps.length && stamps[head].marker.isDisposed) head += 1
+        if (head > 0) {
+          stamps.splice(0, head)
+          stampHeadRef.current = 0
+        }
+        const cut = current - RECENT_STAMP_ROWS
+        if (cut <= 0) return
+        let count = 0
+        while (count < stamps.length && stamps[count].marker.line < cut) count += 1
+        if (count === 0) return
+
+        const old = stamps.splice(0, count)
+        let index = 0
+        while (index < old.length) {
+          const start = old[index].marker.line
+          const entries: [number, number][] = []
+          let end = index
+          while (
+            end < old.length &&
+            old[end].marker.line - start < STAMP_BLOCK_ROWS
+          ) {
+            entries.push([old[end].marker.line - start, old[end].epoch])
+            end += 1
+          }
+          const length = old[end - 1].marker.line - start + 1
+          // 锚点落在块尾：块开头被裁掉时，剩下的行仍然能查到时间戳
+          const marker = term.registerMarker(start + length - 1 - current)
+          if (marker) {
+            const table = new Float64Array(length)
+            for (const [offset, epoch] of entries) table[offset] = epoch
+            blocksRef.current.push({ marker, stamps: table })
+          }
+          for (let i = index; i < end; i += 1) old[i].marker.dispose()
+          index = end
+        }
+      }
+
+      /** 取某一行的时间戳文本；空行返回空串 */
+      const stampAt = (abs: number): string => {
+        const stamps = stampsRef.current
+        const index = findStamp(abs)
+        if (index < stamps.length && stamps[index].marker.line === abs) {
+          return stampTextAt(stamps[index].epoch)
+        }
+        const epoch = blockStampAt(abs)
+        return epoch === 0 ? '' : stampTextAt(epoch)
       }
 
       const measure = () => {
@@ -643,6 +773,7 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
           return
         }
 
+        pruneBlocks()
         const stamps = stampsRef.current
         let head = stampHeadRef.current
         while (head < stamps.length && stamps[head].marker.isDisposed) head += 1
@@ -653,24 +784,16 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
         stampHeadRef.current = head
 
         const viewportY = buffer.viewportY
-        let cursor = findStamp(viewportY)
         for (let y = 0; y < rows; y += 1) {
-          const abs = viewportY + y
-          while (cursor < stamps.length && stamps[cursor].marker.line < abs) {
-            cursor += 1
-          }
-          const text =
-            cursor < stamps.length && stamps[cursor].marker.line === abs
-              ? stamps[cursor].text
-              : ''
-          setCell(cells[y], text)
+          setCell(cells[y], stampAt(viewportY + y))
         }
       }
 
       const syncStamps = () => {
         const buffer = term.buffer.active
         const rows = term.rows
-        const now = stampText()
+        const now = Date.now()
+        const nowText = stampTextAt(now)
 
         // 全屏程序（top / vi）用 alt screen，同样要显示时间戳
         if (buffer.type === 'alternate') {
@@ -687,7 +810,7 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
             const line = buffer.getLine(base + y)
             if (!line) continue
             if (!line.translateToString(true).trim()) continue
-            texts[y] = now
+            texts[y] = nowText
           }
           paint()
           return
@@ -698,6 +821,7 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
           altStampsRef.current = []
         }
 
+        pruneBlocks()
         const current = buffer.baseY + buffer.cursorY
         // 返回 true 表示这一行确实有内容（用于推进 last）
         const ensure = (abs: number): boolean => {
@@ -706,7 +830,7 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
           if (!line.translateToString(true).trim()) return false
           if (hasStamp(abs)) return true
           const marker = term.registerMarker(abs - current)
-          if (marker) insertStamp({ marker, text: now })
+          if (marker) insertStamp({ marker, epoch: now })
           return true
         }
 
@@ -729,8 +853,11 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
         // 3) 光标所在行（最新行）即使还没有内容也显示时间戳
         if (!hasStamp(current)) {
           const marker = term.registerMarker(0)
-          if (marker) insertStamp({ marker, text: now })
+          if (marker) insertStamp({ marker, epoch: now })
         }
+
+        // 4) 离屏幕足够远的行压成块，marker 数量不再随日志行数增长
+        compactStamps(current)
 
         paint()
       }
@@ -813,6 +940,7 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
         scrollTrackHRef.current = 0
         scrollDrag = null
         stampsRef.current = []
+        blocksRef.current = []
         stampHeadRef.current = 0
         gutterCellsRef.current = []
         term.dispose()
@@ -984,7 +1112,9 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
             receivedLinesRef.current = 0
             rolledRef.current = false
             for (const stamp of stampsRef.current) stamp.marker.dispose()
+            for (const block of blocksRef.current) block.marker.dispose()
             stampsRef.current = []
+            blocksRef.current = []
             stampHeadRef.current = 0
             lastStampLineRef.current = -1
             altStampsRef.current = []

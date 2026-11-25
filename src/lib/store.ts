@@ -110,6 +110,8 @@ function persistSettings(settings: Settings) {
   }, 250)
 }
 
+const LEGACY_DEFAULT_SCROLLBACK = 200_000
+
 export const useStore = create<AppStore>((set, get) => ({
   ready: false,
   ports: [],
@@ -131,6 +133,13 @@ export const useStore = create<AppStore>((set, get) => ({
       settings.maxLines = clampScrollback(
         settings.maxLines || DEFAULT_SCROLLBACK,
       )
+      // 旧版本的默认上限是 20 万行（xterm 按列数占内存，两个会话就是几百 MB）。
+      // 只在仍是旧默认值时收回到 2 万行，用户手动改过的值不动。
+      let scrollbackAdjusted = false
+      if (settings.maxLines === LEGACY_DEFAULT_SCROLLBACK) {
+        settings.maxLines = DEFAULT_SCROLLBACK
+        scrollbackAdjusted = true
+      }
       if (settings.logMode !== 'raw' && settings.logMode !== 'both') {
         settings.logMode = 'text'
       }
@@ -160,6 +169,13 @@ export const useStore = create<AppStore>((set, get) => ({
         })),
         macros: boot.macros,
       })
+      if (scrollbackAdjusted) {
+        persistSettings(settings)
+        get().notify(
+          'info',
+          `回滚上限已从 ${LEGACY_DEFAULT_SCROLLBACK.toLocaleString('zh-CN')} 调整为 ${DEFAULT_SCROLLBACK.toLocaleString('zh-CN')} 行，可在设置中修改`,
+        )
+      }
       await get().refreshPorts()
       set({ ready: true })
     } catch (err) {

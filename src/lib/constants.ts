@@ -7,10 +7,11 @@ export const DEMO_PORT = 'demo://live'
 
 /**
  * 终端回滚行数上限。xterm 每行固定按「列数 × 12 字节」占用内存：
- * 120 列约 1.4KB/行、200 列约 2.4KB/行，100 万行约 1.4~2.4GB。
+ * 120 列约 1.4KB/行、200 列约 2.4KB/行。
+ * 默认 2 万行约 30 MB/会话；20 万行约 300 MB/会话，两个端口就是几百 MB。
  */
-export const MAX_SCROLLBACK = 1_000_000
-export const DEFAULT_SCROLLBACK = 200_000
+export const MAX_SCROLLBACK = 200_000
+export const DEFAULT_SCROLLBACK = 20_000
 
 export function clampScrollback(value: number): number {
   if (!Number.isFinite(value)) return DEFAULT_SCROLLBACK

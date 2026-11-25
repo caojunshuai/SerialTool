@@ -328,7 +328,7 @@ export function SettingsModal({
             <div className="grid grid-cols-2 gap-3">
               <Field
                 label="终端回滚行数"
-                hint={`最多 ${MAX_SCROLLBACK}（内存随行数增长）`}
+                hint={`最多 ${MAX_SCROLLBACK.toLocaleString('zh-CN')} 行，约 1.5 KB/行`}
               >
                 <NumberInput
                   value={settings.maxLines}
