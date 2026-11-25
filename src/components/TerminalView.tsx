@@ -37,6 +37,11 @@ export interface TerminalHandle {
     incremental: boolean,
   ) => boolean
   clearSearch: () => void
+  /** 当前选中的文本（没有选中时为空串） */
+  getSelection: () => string
+  selectAll: () => void
+  /** 粘贴文本走终端输入通道，括号粘贴等交给 xterm 处理 */
+  paste: (text: string) => void
 }
 
 interface TerminalViewProps {
@@ -902,6 +907,21 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
             suppressCopyRef.current = Date.now() + 200
             searchAnchorRef.current = null
             searchRef.current?.clearDecorations()
+          },
+          getSelection() {
+            return termRef.current?.getSelection() ?? ''
+          },
+          selectAll() {
+            // 全选会圈住整段回滚区：不触发「选中自动复制」，
+            // 需要写剪贴板时走菜单里的复制
+            suppressCopyRef.current = Date.now() + 600
+            termRef.current?.selectAll()
+          },
+          paste(text: string) {
+            const term = termRef.current
+            if (!term || !text) return
+            term.paste(text)
+            term.focus()
           },
         }
         if (import.meta.env.DEV) {

@@ -8,6 +8,10 @@ import { restoreTheme } from './lib/theme'
 
 restoreTheme()
 
+// WebView2 的原生右键菜单（刷新/另存为/检查）样式和界面割裂，全局关掉；
+// 日志终端区域由 SessionPane 自己弹自绘菜单。
+window.addEventListener('contextmenu', (event) => event.preventDefault())
+
 const container = document.getElementById('root')
 if (!container) throw new Error('#root not found')
 

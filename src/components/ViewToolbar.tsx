@@ -20,8 +20,10 @@ import { cx, IconButton } from './ui'
 
 interface ViewToolbarProps {
   searchOpen: boolean
-  /** 自增触发重新聚焦：Ctrl+F 时搜索框可能已打开但失焦 */
+  /** 自增触发重新聚焦：搜索快捷键按下时搜索框可能已打开但失焦 */
   searchFocus: number
+  /** 设置里的搜索快捷键，显示在按钮提示上 */
+  searchShortcut: string
   query: string
   caseSensitive: boolean
   result: SearchResult
@@ -170,7 +172,9 @@ export function ViewToolbar(props: ViewToolbarProps) {
           <Search size={13} />
           搜索
           <Keyboard size={12} className="text-zinc-500" />
-          <span className="font-mono text-[10px] text-zinc-500">Ctrl+F</span>
+          <span className="font-mono text-[10px] text-zinc-500">
+            {props.searchShortcut}
+          </span>
         </button>
       )}
 

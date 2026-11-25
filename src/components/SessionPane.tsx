@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
+import type { MouseEvent as ReactMouseEvent } from 'react'
+import { ClipboardPaste, Copy, Eraser, TextSelect } from 'lucide-react'
 
+import { ContextMenu, type ContextMenuState } from './ContextMenu'
 import { SendBar } from './SendBar'
 import {
   TerminalView,
@@ -7,7 +10,9 @@ import {
   type TerminalHandle,
 } from './TerminalView'
 import { ViewToolbar } from './ViewToolbar'
+import { copyText, readClipboardText } from '../lib/clipboard'
 import { invoke, listen } from '../lib/ipc'
+import { matchesShortcut } from '../lib/shortcut'
 import { useStore } from '../lib/store'
 import type {
   ChunkPayload,
@@ -29,6 +34,8 @@ export function SessionPane({
   active: boolean
 }) {
   const settings = useStore((s) => s.settings)
+  const shortcutSearch = useStore((s) => s.settings.shortcutSearch)
+  const shortcutFocusSend = useStore((s) => s.settings.shortcutFocusSend)
   const updateSettings = useStore((s) => s.updateSettings)
   const setSessionStatus = useStore((s) => s.setSessionStatus)
   const setSessionLines = useStore((s) => s.setSessionLines)
@@ -51,14 +58,17 @@ export function SessionPane({
   }, [session.recording])
 
   const [searchOpen, setSearchOpen] = useState(false)
-  /** 每次 Ctrl+F 自增：搜索框已打开但失焦时也能重新聚焦 */
+  /** 每次按搜索快捷键自增：搜索框已打开但失焦时也能重新聚焦 */
   const [searchFocus, setSearchFocus] = useState(0)
+  /** 每次按聚焦发送快捷键自增：把焦点切到发送框 */
+  const [sendFocus, setSendFocus] = useState(0)
   const [query, setQuery] = useState('')
   const [caseSensitive, setCaseSensitive] = useState(false)
   const [searchResult, setSearchResult] = useState<SearchResult>({
     index: -1,
     count: 0,
   })
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
 
   const sessionId = session.id
   const interactive = session.interactive
@@ -169,11 +179,19 @@ export function SessionPane({
   useEffect(() => {
     if (!active) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.ctrlKey && event.key.toLowerCase() === 'f') {
+      // 模态框打开时不抢焦点和功能键
+      if (document.querySelector('[data-modal]')) return
+      if (matchesShortcut(event, shortcutSearch)) {
         event.preventDefault()
         event.stopPropagation()
         setSearchOpen(true)
         setSearchFocus((value) => value + 1)
+        return
+      }
+      if (matchesShortcut(event, shortcutFocusSend)) {
+        event.preventDefault()
+        event.stopPropagation()
+        setSendFocus((value) => value + 1)
         return
       }
       if (
@@ -194,7 +212,7 @@ export function SessionPane({
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [active])
+  }, [active, shortcutSearch, shortcutFocusSend])
 
   const closeSearch = () => {
     setSearchOpen(false)
@@ -206,6 +224,68 @@ export function SessionPane({
   const searchStep = (backwards: boolean) => {
     if (!query) return
     termRef.current?.find(query, caseSensitive, backwards, false)
+  }
+
+  /** 右键菜单只挂在日志终端区域，其它位置由全局监听拦掉原生菜单 */
+  const openContextMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    event.stopPropagation()
+    const hasSelection = !!termRef.current?.getSelection()
+    const canInput = active && interactive && connected
+    setContextMenu({
+      x: event.clientX,
+      y: event.clientY,
+      items: [
+        {
+          key: 'copy',
+          label: '复制',
+          icon: <Copy size={13} />,
+          disabled: !hasSelection,
+          onSelect: () => {
+            const text = termRef.current?.getSelection() ?? ''
+            if (!text) return
+            void copyText(text).then((ok) => {
+              notify(ok ? 'success' : 'error', ok ? '已复制' : '复制失败')
+              termRef.current?.focus()
+            })
+          },
+        },
+        {
+          key: 'paste',
+          label: '粘贴',
+          icon: <ClipboardPaste size={13} />,
+          disabled: !canInput,
+          onSelect: () => {
+            void readClipboardText().then((text) => {
+              if (text === null) {
+                notify('error', '无法读取剪贴板')
+                return
+              }
+              termRef.current?.paste(text)
+            })
+          },
+        },
+        {
+          key: 'select-all',
+          label: '全选',
+          icon: <TextSelect size={13} />,
+          divider: true,
+          onSelect: () => {
+            termRef.current?.selectAll()
+            termRef.current?.focus()
+          },
+        },
+        {
+          key: 'clear',
+          label: '清除回滚',
+          icon: <Eraser size={13} />,
+          onSelect: () => {
+            termRef.current?.clear()
+            termRef.current?.focus()
+          },
+        },
+      ],
+    })
   }
 
   const toggleConnection = async () => {
@@ -244,6 +324,7 @@ export function SessionPane({
       <ViewToolbar
         searchOpen={searchOpen}
         searchFocus={searchFocus}
+        searchShortcut={shortcutSearch}
         query={query}
         caseSensitive={caseSensitive}
         result={searchResult}
@@ -273,7 +354,10 @@ export function SessionPane({
         onClear={() => termRef.current?.clear()}
       />
 
-      <div className="relative min-h-0 flex-1">
+      <div
+        className="relative min-h-0 flex-1"
+        onContextMenu={openContextMenu}
+      >
         <TerminalView
           ref={termRef}
           fontSize={settings.fontSize}
@@ -296,7 +380,17 @@ export function SessionPane({
         />
       </div>
 
-      <SendBar sessionId={sessionId} enabled={connected} />
+      <SendBar
+        sessionId={sessionId}
+        enabled={connected}
+        focusSignal={sendFocus}
+        onEscape={() => termRef.current?.focus()}
+      />
+
+      <ContextMenu
+        state={contextMenu}
+        onClose={() => setContextMenu(null)}
+      />
     </div>
   )
 }

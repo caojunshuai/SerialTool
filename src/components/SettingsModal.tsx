@@ -4,6 +4,7 @@ import {
   CircleDot,
   FolderOpen,
   Highlighter,
+  Keyboard,
   Palette,
   Plus,
   RotateCcw,
@@ -21,6 +22,11 @@ import {
   type FontFamilyInfo,
 } from '../lib/fonts'
 import { invoke, isTauri } from '../lib/ipc'
+import {
+  captureShortcut,
+  DEFAULT_FOCUS_SEND_SHORTCUT,
+  DEFAULT_SEARCH_SHORTCUT,
+} from '../lib/shortcut'
 import { useStore } from '../lib/store'
 import type { HighlightRule, LogMode, ThemeMode } from '../lib/types'
 import {
@@ -35,14 +41,93 @@ import {
   Toggle,
 } from './ui'
 
-type SettingsTab = 'appearance' | 'terminal' | 'highlight' | 'recording'
+type SettingsTab =
+  | 'appearance'
+  | 'terminal'
+  | 'shortcuts'
+  | 'highlight'
+  | 'recording'
 
 const TABS: { id: SettingsTab; label: string; icon: typeof Palette }[] = [
   { id: 'appearance', label: '外观', icon: Palette },
   { id: 'terminal', label: '终端', icon: Terminal },
+  { id: 'shortcuts', label: '快捷键', icon: Keyboard },
   { id: 'highlight', label: '高亮规则', icon: Highlighter },
   { id: 'recording', label: '会话录制', icon: CircleDot },
 ]
+
+/** 快捷键录入：点一下输入框，直接按下想用的组合键 */
+function ShortcutField({
+  label,
+  defaultValue,
+  value,
+  otherLabel,
+  otherValue,
+  onChange,
+}: {
+  label: string
+  defaultValue: string
+  value: string
+  otherLabel: string
+  otherValue: string
+  onChange: (value: string) => void
+}) {
+  const notify = useStore((s) => s.notify)
+  const [recording, setRecording] = useState(false)
+
+  useEffect(() => {
+    if (!recording) return
+    const onKey = (event: KeyboardEvent) => {
+      event.preventDefault()
+      event.stopPropagation()
+      if (event.key === 'Escape') {
+        setRecording(false)
+        return
+      }
+      const captured = captureShortcut(event)
+      if (captured.kind === 'wait') return
+      if (captured.kind === 'invalid') {
+        notify('error', captured.reason)
+        return
+      }
+      if (captured.shortcut === otherValue) {
+        notify('error', `与「${otherLabel}」的快捷键重复`)
+        return
+      }
+      onChange(captured.shortcut)
+      setRecording(false)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [recording, onChange, otherLabel, otherValue, notify])
+
+  return (
+    <Field label={label} hint={`默认 ${defaultValue}`}>
+      <div className="flex items-center gap-2">
+        <Input
+          readOnly
+          value={recording ? '按下快捷键…' : value}
+          onClick={() => setRecording(true)}
+          onBlur={() => setRecording(false)}
+          spellCheck={false}
+          title="点击后按下组合键"
+          className={cx(
+            'w-full cursor-pointer text-center font-mono',
+            recording && 'border-emerald-400/60 text-emerald-300',
+          )}
+        />
+        {value !== defaultValue && (
+          <IconButton
+            title="恢复默认"
+            onClick={() => onChange(defaultValue)}
+          >
+            <RotateCcw size={13} />
+          </IconButton>
+        )}
+      </div>
+    </Field>
+  )
+}
 
 function regexValid(pattern: string): boolean {
   try {
@@ -286,6 +371,29 @@ export function SettingsModal({
                 label="终端本地回显"
               />
             </div>
+          </div>
+        )}
+
+        {tab === 'shortcuts' && (
+          <div className="grid grid-cols-2 gap-3">
+            <ShortcutField
+              label="打开搜索"
+              defaultValue={DEFAULT_SEARCH_SHORTCUT}
+              value={settings.shortcutSearch}
+              otherLabel="聚焦发送框"
+              otherValue={settings.shortcutFocusSend}
+              onChange={(value) => updateSettings({ shortcutSearch: value })}
+            />
+            <ShortcutField
+              label="聚焦发送框"
+              defaultValue={DEFAULT_FOCUS_SEND_SHORTCUT}
+              value={settings.shortcutFocusSend}
+              otherLabel="打开搜索"
+              otherValue={settings.shortcutSearch}
+              onChange={(value) =>
+                updateSettings({ shortcutFocusSend: value })
+              }
+            />
           </div>
         )}
 

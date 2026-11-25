@@ -73,6 +73,10 @@ export interface Settings {
   timestamps: boolean
   /** 按规则给日志文本着色；全屏 TUI 运行时自动暂停 */
   enhance: boolean
+  /** 打开搜索的快捷键（如 Ctrl+F） */
+  shortcutSearch: string
+  /** 聚焦发送框的快捷键（如 Alt+S） */
+  shortcutFocusSend: string
   lastProfileId?: string | null
   highlightRules?: HighlightRule[] | null
 }

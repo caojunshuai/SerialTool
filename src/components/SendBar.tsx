@@ -1,24 +1,40 @@
-import { useRef, useState, type KeyboardEvent } from 'react'
-import { Send, X } from 'lucide-react'
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { Keyboard, Send, X } from 'lucide-react'
 
 import { useStore } from '../lib/store'
 import type { AppendMode, MacroFormat } from '../lib/types'
-import { Button, IconButton, Input, Select } from './ui'
+import { Button, cx, IconButton, Input, Select } from './ui'
 
 export function SendBar({
   sessionId,
   enabled,
+  focusSignal,
+  onEscape,
 }: {
   sessionId: number
   enabled: boolean
+  /** 自增触发聚焦：快捷键从终端或别处切回发送框 */
+  focusSignal: number
+  /** Esc 退出输入：把焦点还给终端 */
+  onEscape: () => void
 }) {
   const send = useStore((s) => s.send)
+  const focusShortcut = useStore((s) => s.settings.shortcutFocusSend)
   const [text, setText] = useState('')
   const [format, setFormat] = useState<MacroFormat>('text')
   const [append, setAppend] = useState<AppendMode>('crlf')
   const history = useRef<string[]>([])
   const [cursor, setCursor] = useState(-1)
   const inputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (!focusSignal) return
+    const input = inputRef.current
+    if (!input) return
+    input.focus()
+    // 光标落到末尾，接着上次的内容继续写
+    input.setSelectionRange(input.value.length, input.value.length)
+  }, [focusSignal])
 
   const run = async () => {
     const value = text
@@ -45,6 +61,12 @@ export function SendBar({
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+      event.preventDefault()
+      event.currentTarget.blur()
+      onEscape()
+      return
+    }
     if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
       event.preventDefault()
       void run()
@@ -68,10 +90,14 @@ export function SendBar({
           onChange={(event) => setText(event.target.value)}
           onKeyDown={onKeyDown}
           spellCheck={false}
-          placeholder={enabled ? '输入要发送的数据' : '连接已关闭'}
-          className="w-full pr-8 font-mono"
+          placeholder={enabled ? '输入数据…' : '连接已关闭'}
+          title={`${focusShortcut} 聚焦发送框`}
+          className={cx(
+            'w-full font-mono',
+            text ? 'pr-8' : 'pr-24',
+          )}
         />
-        {text && (
+        {text ? (
           <IconButton
             title="清除"
             onClick={() => {
@@ -83,6 +109,16 @@ export function SendBar({
           >
             <X size={12} />
           </IconButton>
+        ) : (
+          <span
+            className="pointer-events-none absolute right-2.5 top-1/2 flex -translate-y-1/2 items-center gap-1 text-zinc-500"
+            title={`${focusShortcut} 聚焦发送框`}
+          >
+            <Keyboard size={12} className="text-zinc-500" />
+            <span className="font-mono text-[10px] text-zinc-500">
+              {focusShortcut}
+            </span>
+          </span>
         )}
       </div>
       <Select

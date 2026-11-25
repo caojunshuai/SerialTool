@@ -59,6 +59,8 @@ function seed(): Db {
       sidebarWidth: 290,
       timestamps: true,
       enhance: true,
+      shortcutSearch: 'Ctrl+F',
+      shortcutFocusSend: 'Alt+S',
       lastProfileId: 'p-demo',
       highlightRules: null,
     },

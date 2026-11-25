@@ -4,6 +4,11 @@ import { clampScrollback, DEFAULT_SCROLLBACK } from './constants'
 import { migrateRules } from './defaultRules'
 import { appendLabel, appendSuffix, errorText } from './format'
 import { invoke } from './ipc'
+import {
+  DEFAULT_FOCUS_SEND_SHORTCUT,
+  DEFAULT_SEARCH_SHORTCUT,
+  normalizeShortcut,
+} from './shortcut'
 import { applyTheme } from './theme'
 import type {
   AppendMode,
@@ -39,6 +44,8 @@ export const fallbackSettings: Settings = {
   sidebarWidth: 290,
   timestamps: true,
   enhance: true,
+  shortcutSearch: DEFAULT_SEARCH_SHORTCUT,
+  shortcutFocusSend: DEFAULT_FOCUS_SEND_SHORTCUT,
   lastProfileId: null,
   highlightRules: null,
 }
@@ -129,6 +136,18 @@ export const useStore = create<AppStore>((set, get) => ({
       }
       if (settings.theme !== 'light' && settings.theme !== 'mixed') {
         settings.theme = 'dark'
+      }
+      settings.shortcutSearch = normalizeShortcut(
+        settings.shortcutSearch,
+        DEFAULT_SEARCH_SHORTCUT,
+      )
+      settings.shortcutFocusSend = normalizeShortcut(
+        settings.shortcutFocusSend,
+        DEFAULT_FOCUS_SEND_SHORTCUT,
+      )
+      if (settings.shortcutSearch === settings.shortcutFocusSend) {
+        settings.shortcutSearch = DEFAULT_SEARCH_SHORTCUT
+        settings.shortcutFocusSend = DEFAULT_FOCUS_SEND_SHORTCUT
       }
       settings.highlightRules = migrateRules(settings.highlightRules)
       applyTheme(settings.theme)

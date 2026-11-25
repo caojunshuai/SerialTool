@@ -398,6 +398,7 @@ export function Modal({
 
   return createPortal(
     <div
+      data-modal
       className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-6 backdrop-blur-sm"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose()

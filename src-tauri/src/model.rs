@@ -93,6 +93,10 @@ pub struct Settings {
     pub timestamps: bool,
     /// 规则高亮
     pub enhance: bool,
+    /// 快捷键：打开搜索（如 Ctrl+F）
+    pub shortcut_search: String,
+    /// 快捷键：聚焦发送框（如 Alt+S）
+    pub shortcut_focus_send: String,
     pub last_profile_id: Option<String>,
     /// None 表示"使用前端内置默认规则"
     pub highlight_rules: Option<Vec<HighlightRule>>,
@@ -113,6 +117,8 @@ impl Default for Settings {
             sidebar_width: 290,
             timestamps: true,
             enhance: true,
+            shortcut_search: "Ctrl+F".into(),
+            shortcut_focus_send: "Alt+S".into(),
             last_profile_id: None,
             highlight_rules: None,
         }
