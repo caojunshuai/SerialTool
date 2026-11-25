@@ -3,5 +3,9 @@
   "identifier": "default",
   "description": "Default capability for the main window",
   "windows": ["main", "session-*"],
-  "permissions": ["core:default", "dialog:default"]
+  "permissions": [
+    "core:default",
+    "core:window:allow-set-theme",
+    "dialog:default"
+  ]
 }
