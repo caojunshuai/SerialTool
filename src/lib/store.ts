@@ -325,9 +325,11 @@ export const useStore = create<AppStore>((set, get) => ({
   },
 
   async deleteProfile(id) {
+    const name = get().profiles.find((item) => item.id === id)?.name
     try {
       const profiles = await invoke<Profile[]>('delete_profile', { id })
       set({ profiles })
+      get().notify('success', `已删除连接配置「${name ?? id}」`)
     } catch (err) {
       get().notify('error', errorText(err))
     }
@@ -344,9 +346,11 @@ export const useStore = create<AppStore>((set, get) => ({
   },
 
   async deleteMacro(id) {
+    const name = get().macros.find((item) => item.id === id)?.name
     try {
       const macros = await invoke<Macro[]>('delete_macro', { id })
       set({ macros, loopingMacroId: null })
+      get().notify('success', `已删除快捷命令「${name ?? id}」`)
     } catch (err) {
       get().notify('error', errorText(err))
     }
