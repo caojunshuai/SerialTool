@@ -115,6 +115,9 @@
   --s-toast-info-fg: #bcdcfa;
   --s-scrollbar: #4b5263;
   --s-scrollbar-hover: #5c6370;
+  /* 终端滚动条画在深色终端底上，比普通滚动条亮一档 */
+  --s-term-scrollbar: rgba(255, 255, 255, 0.4);
+  --s-term-scrollbar-hover: rgba(255, 255, 255, 0.58);
   --s-selection: rgba(97, 175, 239, 0.35);
 }
 
@@ -175,12 +178,20 @@
   --s-toast-info-fg: #0b6e99;
   --s-scrollbar: rgba(15, 23, 42, 0.25);
   --s-scrollbar-hover: rgba(15, 23, 42, 0.4);
+  --s-term-scrollbar: rgba(15, 23, 42, 0.35);
+  --s-term-scrollbar-hover: rgba(15, 23, 42, 0.55);
   --s-selection: rgba(1, 132, 188, 0.22);
 }
 
 /* 终端背景：深色和混合主题保持深色，只有纯浅色主题变亮 */
 :root[data-theme='light'] {
   --s-term: #fafafa;
+}
+
+/* 混合主题的终端仍是深色，滚动条要跟着用亮色 */
+:root[data-theme='mixed'] {
+  --s-term-scrollbar: rgba(255, 255, 255, 0.4);
+  --s-term-scrollbar-hover: rgba(255, 255, 255, 0.58);
 }
 
 html,

@@ -1081,7 +1081,7 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(
         >
           <div
             ref={scrollThumbRef}
-            className="absolute left-0 right-0 rounded-full bg-[var(--s-scrollbar)] hover:bg-[var(--s-scrollbar-hover)]"
+            className="absolute left-0 right-0 rounded-full bg-[var(--s-term-scrollbar)] hover:bg-[var(--s-term-scrollbar-hover)]"
           />
         </div>
       </div>
