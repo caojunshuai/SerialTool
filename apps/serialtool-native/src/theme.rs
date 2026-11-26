@@ -43,11 +43,6 @@ pub fn set_terminal_font(value: &str) {
     TERMINAL_FONT.store(if value == "system" { 1 } else { 0 }, Ordering::Relaxed);
 }
 
-/// 界面里中英数混排的小字号文本：中文、拉丁、数字同字体同基线。
-pub fn ui_mono() -> FontFamily {
-    FontFamily::Name("ui_mono".into())
-}
-
 pub fn set_mode(mode: Mode) {
     CURRENT.store(mode as u8, Ordering::Relaxed);
 }
@@ -375,54 +370,23 @@ pub fn apply(ctx: &egui::Context) {
 
 pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
-    for (name, file) in [("ui", "segoeui.ttf"), ("cjk", "msyh.ttc")] {
-        let path = format!(r"C:\Windows\Fonts\{file}");
-        if let Ok(bytes) = std::fs::read(path) {
-            fonts
-                .font_data
-                .insert(name.to_owned(), std::sync::Arc::new(FontData::from_owned(bytes)));
-        }
-    }
-    let mut proportional = Vec::new();
-    for name in ["ui", "cjk"] {
-        if fonts.font_data.contains_key(name) {
-            proportional.push(name.to_owned());
-        }
-    }
-    proportional.extend(
-        fonts
-            .families
-            .get(&FontFamily::Proportional)
-            .cloned()
-            .unwrap_or_default(),
-    );
-    fonts
-        .families
-        .insert(FontFamily::Proportional, proportional);
-
-    let cjk_loaded = fonts.font_data.contains_key("cjk");
-    if cjk_loaded {
-        fonts
-            .families
-            .entry(FontFamily::Monospace)
-            .or_default()
-            .push("cjk".to_owned());
-    }
     fonts.font_data.insert(
         "maple_regular".to_owned(),
         std::sync::Arc::new(FontData::from_static(MAPLE_REGULAR)),
     );
-    let mut ui_mono = vec!["maple_regular".to_owned()];
-    if cjk_loaded {
-        ui_mono.push("cjk".to_owned());
-    }
+    let chain = vec![
+        "maple_regular".to_owned(),
+        "NotoEmoji-Regular".to_owned(),
+        "emoji-icon-font".to_owned(),
+    ];
     fonts
         .families
-        .insert(FontFamily::Name("ui_mono".into()), ui_mono);
+        .insert(FontFamily::Proportional, chain.clone());
+    fonts.families.insert(FontFamily::Monospace, chain);
     if TERMINAL_FONT.load(Ordering::Relaxed) == 0 {
         install_maple_terminal(&mut fonts);
     } else {
-        install_system_terminal(&mut fonts, cjk_loaded);
+        install_system_terminal(&mut fonts);
     }
 
     ctx.set_fonts(fonts);
@@ -452,7 +416,7 @@ fn install_maple_terminal(fonts: &mut FontDefinitions) {
     }
 }
 
-fn install_system_terminal(fonts: &mut FontDefinitions, cjk_loaded: bool) {
+fn install_system_terminal(fonts: &mut FontDefinitions) {
     for (family, file) in [
         ("term", "consola.ttf"),
         ("term_bold", "consolab.ttf"),
@@ -467,10 +431,7 @@ fn install_system_terminal(fonts: &mut FontDefinitions, cjk_loaded: bool) {
             family.to_owned(),
             std::sync::Arc::new(FontData::from_owned(bytes)),
         );
-        let mut chain = vec![family.to_owned()];
-        if cjk_loaded {
-            chain.push("cjk".to_owned());
-        }
+        let chain = vec![family.to_owned(), "maple_regular".to_owned()];
         fonts
             .families
             .insert(FontFamily::Name(family.into()), chain);

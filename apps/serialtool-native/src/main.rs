@@ -831,7 +831,7 @@ impl App {
         let mut create = false;
         let mut open_settings = false;
         ui.horizontal_centered(|ui| {
-            let list_width = (ui.available_width() - 124.0).max(80.0);
+            let list_width = (ui.available_width() - 44.0).max(80.0);
             ui.spacing_mut().item_spacing.x = 0.0;
             egui::ScrollArea::horizontal()
                 .id_salt("session-tabs")
@@ -859,21 +859,9 @@ impl App {
                 egui::Layout::right_to_left(egui::Align::Center),
                 |ui| {
                     ui.add_space(10.0);
-                    if gear_button(ui, "设置") {
+                    if settings_button(ui, "设置") {
                         open_settings = true;
                     }
-                    ui.add_space(4.0);
-                    let text = if self.tabs.is_empty() {
-                        "无会话".to_string()
-                    } else {
-                        format!("{} 个会话", self.tabs.len())
-                    };
-                    ui.label(
-                        RichText::new(text)
-                            .size(11.5)
-                            .family(theme::ui_mono())
-                            .color(theme::text_faint()),
-                    );
                 },
             );
         });
@@ -946,7 +934,7 @@ impl App {
             if toolbar_toggle(ui, enhance, "高亮") {
                 toggle_enhance = true;
             }
-            if toolbar_toggle(ui, false, "清空") {
+            if toolbar_toggle(ui, false, "清屏") {
                 clear = true;
             }
 
@@ -1150,14 +1138,14 @@ impl App {
             ui.label(
                 RichText::new(text)
                     .size(11.5)
-                    .family(theme::ui_mono())
+                    .monospace()
                     .color(text_color),
             );
 
             ui.label(
                 RichText::new("|")
                     .size(11.5)
-                    .family(theme::ui_mono())
+                    .monospace()
                     .color(theme::muted()),
             );
             let (rx, tx) = tab
@@ -1171,7 +1159,7 @@ impl App {
                     format_bytes(tx)
                 ))
                 .size(11.5)
-                .family(theme::ui_mono())
+                .monospace()
                 .color(theme::text_faint()),
             );
 
@@ -1179,7 +1167,7 @@ impl App {
                 ui.label(
                     RichText::new("|")
                         .size(11.5)
-                        .family(theme::ui_mono())
+                        .monospace()
                         .color(theme::muted()),
                 );
                 ui.label(
@@ -1189,14 +1177,14 @@ impl App {
                         self.settings.max_lines
                     ))
                     .size(11.5)
-                    .family(theme::ui_mono())
+                    .monospace()
                     .color(theme::text_faint()),
                 );
                 if let Some(error) = &tab.error {
                     ui.label(
                         RichText::new("|")
                             .size(11.5)
-                            .family(theme::ui_mono())
+                            .monospace()
                             .color(theme::muted()),
                     );
                     ui.label(RichText::new(error).size(11.5).color(theme::red()));
@@ -1207,13 +1195,13 @@ impl App {
                 ui.label(
                     RichText::new("|")
                         .size(11.5)
-                        .family(theme::ui_mono())
+                        .monospace()
                         .color(theme::muted()),
                 );
                 ui.label(
                     RichText::new(format!("会话 {}", self.tabs.len()))
                         .size(11.5)
-                        .family(theme::ui_mono())
+                        .monospace()
                         .color(theme::text_faint()),
                 );
             }
@@ -1225,7 +1213,7 @@ impl App {
                     ui.label(
                         RichText::new(format!("内存 {:.0} MB", self.mem_mb))
                             .size(11.5)
-                            .family(theme::ui_mono())
+                            .monospace()
                             .color(theme::text_faint()),
                     );
                 },
@@ -1377,7 +1365,7 @@ impl eframe::App for App {
                         );
                         ui.add_space(18.0);
                         let button = egui::Button::new(
-                            RichText::new("＋ 新建连接配置")
+                            RichText::new("+ 新建连接配置")
                                 .size(13.5)
                                 .color(theme::accent_fg()),
                         )
@@ -1639,8 +1627,8 @@ fn plus_button(ui: &mut egui::Ui) -> bool {
     ui.painter().text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
-        "＋",
-        FontId::proportional(16.0),
+        "+",
+        FontId::proportional(17.0),
         theme::text_faint(),
     );
     response.clicked()
@@ -1675,7 +1663,7 @@ fn section_header(ui: &mut egui::Ui, title: &str, count: usize) -> bool {
                 egui::Layout::right_to_left(egui::Align::Center),
                 |ui| {
                     ui.add_space(10.0);
-                    let text = RichText::new("＋").size(15.0).color(theme::text_faint());
+                    let text = RichText::new("+").size(16.0).color(theme::text_faint());
                     if ui
                         .add(
                             egui::Button::new(text)
@@ -1695,7 +1683,7 @@ fn section_header(ui: &mut egui::Ui, title: &str, count: usize) -> bool {
     add
 }
 
-fn gear_button(ui: &mut egui::Ui, hint: &str) -> bool {
+fn settings_button(ui: &mut egui::Ui, hint: &str) -> bool {
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::click());
     if response.hovered() {
@@ -1706,22 +1694,20 @@ fn gear_button(ui: &mut egui::Ui, hint: &str) -> bool {
     } else {
         theme::text_faint()
     };
-    let stroke = Stroke::new(1.3_f32, color);
+    let stroke = Stroke::new(1.4_f32, color);
     let center = rect.center();
-    let outer = 5.6;
-    for index in 0..8 {
-        let angle = index as f32 * std::f32::consts::TAU / 8.0;
-        let dir = egui::vec2(angle.cos(), angle.sin());
+    for (index, knob) in [-3.4_f32, 2.6, -0.6].into_iter().enumerate() {
+        let y = center.y - 4.4 + index as f32 * 4.4;
         ui.painter().line_segment(
             [
-                center + dir * (outer - 1.0),
-                center + dir * (outer + 2.0),
+                egui::pos2(center.x - 6.0, y),
+                egui::pos2(center.x + 6.0, y),
             ],
             stroke,
         );
+        ui.painter()
+            .circle_filled(egui::pos2(center.x + knob, y), 1.9, color);
     }
-    ui.painter().circle_stroke(center, outer, stroke);
-    ui.painter().circle_stroke(center, 2.0, stroke);
     response.on_hover_text(hint).clicked()
 }
 

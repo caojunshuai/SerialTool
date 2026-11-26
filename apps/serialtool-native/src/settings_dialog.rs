@@ -257,7 +257,7 @@ impl SettingsDialog {
                 .show_ui(ui, |ui| {
                     for (value, label) in [
                         ("maple", "Maple Mono Normal NF CN（内置）"),
-                        ("system", "系统等宽（Consolas + 微软雅黑）"),
+                        ("system", "系统等宽（Consolas）"),
                     ] {
                         if ui
                             .selectable_value(
@@ -605,7 +605,7 @@ impl SettingsDialog {
         );
         let mut dir = settings.record_dir.clone().unwrap_or_default();
         form_row(ui, "保存位置", |ui| {
-            let width = (ui.available_width() - 96.0).max(160.0);
+            let width = (ui.available_width() - 182.0).max(140.0);
             if ui
                 .add_sized(
                     [width, 30.0],
@@ -622,6 +622,25 @@ impl SettingsDialog {
                     Some(dir.clone())
                 };
                 actions.save = true;
+            }
+            if ui
+                .add_sized(
+                    [72.0, 30.0],
+                    egui::Button::new(RichText::new("浏览…").size(12.5)),
+                )
+                .on_hover_text("选择保存目录")
+                .clicked()
+            {
+                let mut picker = rfd::FileDialog::new();
+                let current = std::path::PathBuf::from(dir.trim());
+                if current.is_dir() {
+                    picker = picker.set_directory(current);
+                }
+                if let Some(path) = picker.pick_folder() {
+                    dir = path.display().to_string();
+                    settings.record_dir = Some(dir.clone());
+                    actions.save = true;
+                }
             }
             if ui
                 .add_sized(
@@ -685,7 +704,7 @@ fn new_rule(index: usize) -> HighlightRule {
 
 fn font_family_text(value: &str) -> &'static str {
     if value == "system" {
-        "系统等宽（Consolas + 微软雅黑）"
+        "系统等宽（Consolas）"
     } else {
         "Maple Mono Normal NF CN（内置）"
     }
