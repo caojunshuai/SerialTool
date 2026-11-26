@@ -1,0 +1,1573 @@
+//! 终端视图：alacritty_terminal 解析 VT，egui 按单元格自绘。
+//!
+//! 宽字符按两格处理，字形位置由列号决定，不依赖字体推进宽度。
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use alacritty_terminal::event::VoidListener;
+use alacritty_terminal::grid::{Dimensions, Row};
+use alacritty_terminal::index::{Column, Line, Point, Side};
+use alacritty_terminal::selection::{Selection, SelectionType};
+use alacritty_terminal::term::cell::{Cell, Flags};
+use alacritty_terminal::term::{viewport_to_point, Config, Term, TermMode};
+use alacritty_terminal::vte::ansi::{CursorShape, Processor, StdSyncHandler};
+use eframe::egui::text::{LayoutJob, TextFormat};
+use eframe::egui::{
+    self, Align2, Color32, Event, FontFamily, FontId, ImeEvent, Key, Modifiers, Pos2,
+    Rect, Sense, Stroke, StrokeKind, Vec2,
+};
+
+use crate::highlight::{Highlighter, Span};
+use crate::history::{HistoryBuffer, HistoryLine, HistoryRecorder, Style};
+use crate::palette::{ansi_color, CURSOR_COLOR, TERM_BG, TERM_FG};
+use crate::search::SearchMatch;
+use crate::selection::{HistorySelection, TextPos};
+use crate::stamp;
+
+/// VT 网格只保留可见屏附近的少量回滚，其余交给历史记录
+const GRID_HISTORY: usize = 2_000;
+const HISTORY_GALLEY_CACHE: usize = 2_000;
+
+const STAMP_COLOR: Color32 = Color32::from_rgb(0x8b, 0x9d, 0xb4);
+const SELECTION_BG: Color32 = Color32::from_rgba_premultiplied(0x1c, 0x38, 0x55, 0x50);
+const MATCH_BG: Color32 = Color32::from_rgba_premultiplied(0x48, 0x3c, 0x27, 0x50);
+const CURRENT_MATCH_BG: Color32 = Color32::from_rgba_premultiplied(0x76, 0x57, 0x3a, 0x90);
+
+#[derive(Clone, Copy)]
+struct TermSize {
+    lines: usize,
+    columns: usize,
+}
+
+impl Dimensions for TermSize {
+    fn total_lines(&self) -> usize {
+        self.lines
+    }
+
+    fn screen_lines(&self) -> usize {
+        self.lines
+    }
+
+    fn columns(&self) -> usize {
+        self.columns
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum FontStyle {
+    Regular = 0,
+    Bold = 1,
+    Italic = 2,
+    BoldItalic = 3,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct GlyphKey {
+    text: String,
+    style: FontStyle,
+}
+
+struct Metrics {
+    cell_width: f32,
+    row_height: f32,
+    fonts: [FontId; 4],
+    stamp_font: FontId,
+    stamp_width: f32,
+}
+
+impl Metrics {
+    fn font(&self, style: FontStyle) -> FontId {
+        self.fonts[style as usize].clone()
+    }
+}
+
+struct Renderer {
+    metrics: Option<Metrics>,
+    glyphs: HashMap<GlyphKey, Arc<egui::Galley>>,
+}
+
+impl Renderer {
+    fn new() -> Self {
+        Self {
+            metrics: None,
+            glyphs: HashMap::new(),
+        }
+    }
+
+    fn ensure_metrics(&mut self, ctx: &egui::Context, font_size: f32) {
+        if self.metrics.is_some() {
+            return;
+        }
+        let families = ctx.fonts(|fonts| fonts.families());
+        let pick = |name: &str| -> Option<FontFamily> {
+            let family = FontFamily::Name(name.into());
+            if families.contains(&family) {
+                Some(family)
+            } else {
+                None
+            }
+        };
+        let regular = pick("term").unwrap_or(FontFamily::Monospace);
+        let bold = pick("term_bold").unwrap_or_else(|| regular.clone());
+        let italic = pick("term_italic").unwrap_or_else(|| regular.clone());
+        let bold_italic = pick("term_bold_italic").unwrap_or_else(|| bold.clone());
+
+        let regular_id = FontId::new(font_size, regular.clone());
+        let cell_width = ctx
+            .fonts(|fonts| fonts.glyph_width(&regular_id, 'M'))
+            .max(1.0);
+        let row_height = ctx
+            .fonts(|fonts| fonts.row_height(&regular_id))
+            .max(1.0);
+        let stamp_font = FontId::new((font_size - 2.0).max(7.0), regular.clone());
+        let stamp_width = ctx
+            .fonts(|fonts| {
+                fonts
+                    .layout_no_wrap(
+                        "[00:00:00.000]".to_owned(),
+                        stamp_font.clone(),
+                        Color32::PLACEHOLDER,
+                    )
+                    .size()
+                    .x
+            })
+            .max(1.0);
+
+        self.metrics = Some(Metrics {
+            cell_width,
+            row_height,
+            fonts: [
+                regular_id,
+                FontId::new(font_size, bold),
+                FontId::new(font_size, italic),
+                FontId::new(font_size, bold_italic),
+            ],
+            stamp_font,
+            stamp_width,
+        });
+        self.glyphs.clear();
+    }
+
+    fn glyph(&mut self, ui: &egui::Ui, text: &str, style: FontStyle) -> Arc<egui::Galley> {
+        let key = GlyphKey {
+            text: text.to_owned(),
+            style,
+        };
+        if let Some(galley) = self.glyphs.get(&key) {
+            return galley.clone();
+        }
+        let font = self
+            .metrics
+            .as_ref()
+            .expect("字体度量未初始化")
+            .font(style);
+        let galley = ui.fonts(|fonts| {
+            fonts.layout_no_wrap(text.to_owned(), font, Color32::PLACEHOLDER)
+        });
+        self.glyphs.insert(key, galley.clone());
+        galley
+    }
+
+    fn draw(
+        &mut self,
+        ui: &egui::Ui,
+        term: &Term<VoidListener>,
+        rect: Rect,
+        size: TermSize,
+        highlighter: Option<&Highlighter>,
+    ) {
+        let (cell_width, row_height) = {
+            let metrics = self.metrics.as_ref().expect("字体度量未初始化");
+            (metrics.cell_width, metrics.row_height)
+        };
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 0.0, TERM_BG);
+
+        let grid = term.grid();
+        let offset = grid.display_offset() as i32;
+
+        for row in 0..size.lines {
+            let cells = &grid[Line(row as i32 - offset)];
+            let y = rect.top() + row as f32 * row_height;
+            let overrides = highlighter.map(|highlighter| {
+                row_overrides(cells, size.columns, highlighter)
+            });
+
+            // 背景先按同色连续段合并，再画字形
+            let mut run: Option<(usize, Color32)> = None;
+            for column in 0..size.columns {
+                let cell = &cells[Column(column)];
+                let background = cell_colors(cell).1;
+                match run {
+                    Some((_, color)) if color == background => {}
+                    Some((start, color)) => {
+                        if color != TERM_BG {
+                            let x = rect.left() + start as f32 * cell_width;
+                            painter.rect_filled(
+                                Rect::from_min_size(
+                                    Pos2::new(x, y),
+                                    Vec2::new((column - start) as f32 * cell_width, row_height),
+                                ),
+                                0.0,
+                                color,
+                            );
+                        }
+                        run = Some((column, background));
+                    }
+                    None => {
+                        run = Some((column, background));
+                    }
+                }
+            }
+            if let Some((start, color)) = run {
+                if color != TERM_BG {
+                    let x = rect.left() + start as f32 * cell_width;
+                    painter.rect_filled(
+                        Rect::from_min_size(
+                            Pos2::new(x, y),
+                            Vec2::new((size.columns - start) as f32 * cell_width, row_height),
+                        ),
+                        0.0,
+                        color,
+                    );
+                }
+            }
+
+            for column in 0..size.columns {
+                let cell = &cells[Column(column)];
+                if cell.flags.contains(Flags::WIDE_CHAR_SPACER)
+                    || cell.flags.contains(Flags::HIDDEN)
+                {
+                    continue;
+                }
+                let (base_foreground, _) = cell_colors(cell);
+                let highlighted = overrides
+                    .as_ref()
+                    .and_then(|overrides| overrides[column]);
+                let foreground = highlighted
+                    .map(|span| span.color)
+                    .unwrap_or(base_foreground);
+                let wide = cell.flags.contains(Flags::WIDE_CHAR);
+                let width = if wide { cell_width * 2.0 } else { cell_width };
+                let x = rect.left() + column as f32 * cell_width;
+
+                let mut text = String::new();
+                text.push(cell.c);
+                if let Some(extra) = cell.zerowidth() {
+                    text.extend(extra);
+                }
+                if text != " " && !text.is_empty() {
+                    let style = match highlighted {
+                        Some(span) if span.bold => FontStyle::Bold,
+                        _ => font_style(cell),
+                    };
+                    let galley = self.glyph(ui, &text, style);
+                    let glyph_y = y + (row_height - galley.size().y) * 0.5;
+                    if wide {
+                        let clip = Rect::from_min_size(
+                            Pos2::new(x, y),
+                            Vec2::new(width, row_height),
+                        );
+                        painter
+                            .with_clip_rect(clip)
+                            .galley(Pos2::new(x, glyph_y), galley, foreground);
+                    } else {
+                        painter.galley(Pos2::new(x, glyph_y), galley, foreground);
+                    }
+                }
+
+                if cell.flags.intersects(Flags::ALL_UNDERLINES) {
+                    let line_y = y + row_height - 2.0;
+                    painter.line_segment(
+                        [
+                            Pos2::new(x, line_y),
+                            Pos2::new(x + width, line_y),
+                        ],
+                        Stroke::new(1.0_f32, foreground),
+                    );
+                }
+                if cell.flags.contains(Flags::STRIKEOUT) {
+                    let line_y = y + row_height * 0.5;
+                    painter.line_segment(
+                        [
+                            Pos2::new(x, line_y),
+                            Pos2::new(x + width, line_y),
+                        ],
+                        Stroke::new(1.0_f32, foreground),
+                    );
+                }
+            }
+        }
+
+        if let Some(range) = term
+            .selection
+            .as_ref()
+            .and_then(|selection| selection.to_range(term))
+        {
+            for row in 0..size.lines {
+                let y = rect.top() + row as f32 * row_height;
+                for column in 0..size.columns {
+                    let point = Point::new(Line(row as i32 - offset), Column(column));
+                    if range.start <= point && point <= range.end {
+                        let x = rect.left() + column as f32 * cell_width;
+                        painter.rect_filled(
+                            Rect::from_min_size(
+                                Pos2::new(x, y),
+                                Vec2::new(cell_width, row_height),
+                            ),
+                            0.0,
+                            SELECTION_BG,
+                        );
+                    }
+                }
+            }
+        }
+
+        let content = term.renderable_content();
+        let cursor = content.cursor;
+        let cursor_row = cursor.point.line.0 + offset;
+        if cursor_row >= 0 && (cursor_row as usize) < size.lines {
+            let x = rect.left() + cursor.point.column.0 as f32 * cell_width;
+            let y = rect.top() + cursor_row as f32 * row_height;
+            let cursor_rect =
+                Rect::from_min_size(Pos2::new(x, y), Vec2::new(cell_width, row_height));
+            match cursor.shape {
+                CursorShape::Hidden => {}
+                CursorShape::Block => {
+                    painter.rect_filled(
+                        cursor_rect,
+                        0.0,
+                        Color32::from_rgba_unmultiplied(0xdc, 0xdf, 0xe4, 96),
+                    );
+                }
+                CursorShape::HollowBlock => {
+                    painter.rect_stroke(
+                        cursor_rect,
+                        0.0,
+                        Stroke::new(1.0_f32, CURSOR_COLOR),
+                        StrokeKind::Inside,
+                    );
+                }
+                CursorShape::Underline => {
+                    painter.rect_filled(
+                        Rect::from_min_max(
+                            Pos2::new(x, y + row_height - 2.0),
+                            Pos2::new(x + cell_width, y + row_height),
+                        ),
+                        0.0,
+                        CURSOR_COLOR,
+                    );
+                }
+                CursorShape::Beam => {
+                    painter.rect_filled(
+                        Rect::from_min_max(
+                            Pos2::new(x, y),
+                            Pos2::new(x + 1.5, y + row_height),
+                        ),
+                        0.0,
+                        CURSOR_COLOR,
+                    );
+                }
+            }
+        }
+    }
+
+}
+
+/// 历史视图中的一行：逻辑行序号、绘制原点、覆盖范围和排好的文本。
+struct HistoryRow {
+    seq: u64,
+    origin: Pos2,
+    rect: Rect,
+    galley: Arc<egui::Galley>,
+}
+
+fn layout_history(
+    ui: &egui::Ui,
+    rect: Rect,
+    history: &HistoryBuffer,
+    view: u64,
+    galleys: &mut HashMap<u64, Arc<egui::Galley>>,
+    metrics: &Metrics,
+    highlighter: Option<&Highlighter>,
+) -> Vec<HistoryRow> {
+    let width = rect.width().max(1.0);
+    let mut rows = Vec::new();
+    let mut y = rect.bottom();
+    let first = history.first_seq();
+    let mut seq = view;
+    while y > rect.top() && seq >= first {
+        let Some(line) = history.get(seq) else {
+            break;
+        };
+        let galley = if let Some(galley) = galleys.get(&seq) {
+            galley.clone()
+        } else {
+            let galley =
+                layout_history_line(ui, line, metrics, width, highlighter);
+            galleys.insert(seq, galley.clone());
+            galley
+        };
+        y -= galley.size().y;
+        let origin = Pos2::new(rect.left(), y);
+        rows.push(HistoryRow {
+            seq,
+            origin,
+            rect: Rect::from_min_size(origin, galley.size()),
+            galley,
+        });
+        if seq == first {
+            break;
+        }
+        seq -= 1;
+    }
+    rows
+}
+
+fn draw_history(
+    ui: &egui::Ui,
+    rect: Rect,
+    rows: &[HistoryRow],
+    history: &HistoryBuffer,
+    selection: Option<&HistorySelection>,
+    matches: &[SearchMatch],
+    current_match: Option<usize>,
+) {
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 0.0, TERM_BG);
+
+    for row in rows {
+        painter.galley(row.origin, row.galley.clone(), TERM_FG);
+    }
+
+    for row in rows {
+        let Some(line) = history.get(row.seq) else {
+            continue;
+        };
+        let begin = matches.partition_point(|item| item.seq < row.seq);
+        for (offset, item) in matches[begin..].iter().enumerate() {
+            if item.seq != row.seq {
+                break;
+            }
+            let color = if Some(begin + offset) == current_match {
+                CURRENT_MATCH_BG
+            } else {
+                MATCH_BG
+            };
+            paint_byte_range(&painter, row, &line.text, item.start, item.end, color);
+        }
+    }
+
+    if let Some(selection) = selection {
+        for row in rows {
+            let Some(line) = history.get(row.seq) else {
+                continue;
+            };
+            if let Some((start, end)) = selection.line_range(history, row.seq) {
+                paint_byte_range(
+                    &painter,
+                    row,
+                    &line.text,
+                    start,
+                    end,
+                    SELECTION_BG,
+                );
+            }
+        }
+    }
+}
+
+fn paint_byte_range(
+    painter: &egui::Painter,
+    row: &HistoryRow,
+    text: &str,
+    start: usize,
+    end: usize,
+    color: Color32,
+) {
+    if start >= end {
+        return;
+    }
+    let start_char = byte_to_char(text, start);
+    let end_char = byte_to_char(text, end);
+    paint_char_range(painter, &row.galley, row.origin, start_char, end_char, color);
+}
+
+fn paint_char_range(
+    painter: &egui::Painter,
+    galley: &egui::Galley,
+    origin: Pos2,
+    start: usize,
+    end: usize,
+    color: Color32,
+) {
+    let total: usize = galley.rows.iter().map(|row| row.glyphs.len()).sum();
+    let start = start.min(total);
+    let end = end.min(total);
+    if start >= end {
+        return;
+    }
+
+    let mut base = 0;
+    for placed in &galley.rows {
+        let row = &**placed;
+        let row_start = base;
+        let row_end = base + row.glyphs.len();
+        base = row_end;
+        let from = start.max(row_start);
+        let to = end.min(row_end);
+        if from >= to {
+            continue;
+        }
+        let first = &row.glyphs[from - row_start];
+        let last = &row.glyphs[to - row_start - 1];
+        let x0 = origin.x + placed.pos.x + first.pos.x;
+        let x1 = origin.x + placed.pos.x + last.pos.x + last.advance_width;
+        let y0 = origin.y + placed.pos.y;
+        painter.rect_filled(
+            Rect::from_min_max(
+                Pos2::new(x0, y0),
+                Pos2::new(x1, y0 + row.size.y),
+            ),
+            0.0,
+            color,
+        );
+    }
+}
+
+fn byte_to_char(text: &str, byte: usize) -> usize {
+    text.get(..byte.min(text.len()))
+        .map(|prefix| prefix.chars().count())
+        .unwrap_or(0)
+}
+
+fn char_to_byte(text: &str, index: usize) -> usize {
+    text.char_indices()
+        .nth(index)
+        .map(|(byte, _)| byte)
+        .unwrap_or(text.len())
+}
+
+fn layout_history_line(
+    ui: &egui::Ui,
+    line: &HistoryLine,
+    metrics: &Metrics,
+    width: f32,
+    highlighter: Option<&Highlighter>,
+) -> Arc<egui::Galley> {
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = width;
+    if line.text.is_empty() {
+        job.append(" ", 0.0, base_format(metrics));
+        return ui.fonts(|fonts| fonts.layout_job(job));
+    }
+
+    let highlights = highlighter
+        .map(|highlighter| highlighter.spans(&line.text))
+        .unwrap_or_default();
+    if highlights.is_empty() {
+        append_ansi_sections(&mut job, line, metrics);
+        return ui.fonts(|fonts| fonts.layout_job(job));
+    }
+
+    let length = line.text.len();
+    let mut boundaries = vec![0, length];
+    for span in line.spans.iter() {
+        boundaries.push(span.start.min(length));
+        boundaries.push(span.end.min(length));
+    }
+    for span in &highlights {
+        boundaries.push(span.start.min(length));
+        boundaries.push(span.end.min(length));
+    }
+    boundaries.retain(|position| {
+        *position <= length && line.text.is_char_boundary(*position)
+    });
+    boundaries.sort_unstable();
+    boundaries.dedup();
+
+    for pair in boundaries.windows(2) {
+        let start = pair[0];
+        let end = pair[1];
+        if start >= end {
+            continue;
+        }
+        let style = line
+            .spans
+            .iter()
+            .find(|span| span.start <= start && start < span.end)
+            .map(|span| span.style)
+            .unwrap_or_default();
+        let highlight = highlights
+            .iter()
+            .find(|span| span.start <= start && start < span.end)
+            .copied();
+        job.append(
+            &line.text[start..end],
+            0.0,
+            span_format_highlight(style, highlight, metrics),
+        );
+    }
+    ui.fonts(|fonts| fonts.layout_job(job))
+}
+
+fn append_ansi_sections(
+    job: &mut LayoutJob,
+    line: &HistoryLine,
+    metrics: &Metrics,
+) {
+    let mut position = 0;
+    for span in line.spans.iter() {
+        if span.start > position && span.start <= line.text.len() {
+            job.append(
+                &line.text[position..span.start],
+                0.0,
+                base_format(metrics),
+            );
+        }
+        if span.end > span.start && span.end <= line.text.len() {
+            job.append(
+                &line.text[span.start..span.end],
+                0.0,
+                span_format(span.style, metrics),
+            );
+        }
+        position = position.max(span.end);
+    }
+    if position < line.text.len() {
+        job.append(&line.text[position..], 0.0, base_format(metrics));
+    }
+}
+
+fn span_format_highlight(
+    style: Style,
+    highlight: Option<Span>,
+    metrics: &Metrics,
+) -> TextFormat {
+    let mut format = span_format(style, metrics);
+    if let Some(highlight) = highlight {
+        format.color = highlight.color;
+        if highlight.bold {
+            format.font_id = metrics.font(if style.italic {
+                FontStyle::BoldItalic
+            } else {
+                FontStyle::Bold
+            });
+        }
+    }
+    format
+}
+
+fn base_format(metrics: &Metrics) -> TextFormat {
+    TextFormat {
+        font_id: metrics.font(FontStyle::Regular),
+        color: TERM_FG,
+        ..Default::default()
+    }
+}
+
+fn span_format(style: Style, metrics: &Metrics) -> TextFormat {
+    let (foreground, background) = style.resolved();
+    let font = match (style.bold, style.italic) {
+        (true, true) => FontStyle::BoldItalic,
+        (true, false) => FontStyle::Bold,
+        (false, true) => FontStyle::Italic,
+        (false, false) => FontStyle::Regular,
+    };
+    TextFormat {
+        font_id: metrics.font(font),
+        color: foreground,
+        background: if background == TERM_BG {
+            Color32::TRANSPARENT
+        } else {
+            background
+        },
+        underline: if style.underline {
+            Stroke::new(1.0_f32, foreground)
+        } else {
+            Stroke::NONE
+        },
+        strikethrough: if style.strike {
+            Stroke::new(1.0_f32, foreground)
+        } else {
+            Stroke::NONE
+        },
+        ..Default::default()
+    }
+}
+
+/// 一帧的绘制与输入参数。
+pub struct View<'a> {
+    pub capture_keys: bool,
+    pub blocked: Rect,
+    pub matches: &'a [SearchMatch],
+    pub current_match: Option<usize>,
+    pub timestamps: bool,
+    pub highlighter: Option<&'a Highlighter>,
+}
+
+pub struct TerminalView {
+    term: Term<VoidListener>,
+    processor: Processor<StdSyncHandler>,
+    size: TermSize,
+    scroll_acc: f32,
+    renderer: Renderer,
+    font_size: f32,
+    recorder: HistoryRecorder,
+    /// Some(seq) 时显示历史，seq 是视口底部那一行
+    history_view: Option<u64>,
+    history_galleys: HashMap<u64, Arc<egui::Galley>>,
+    history_width: f32,
+    history_rows: Vec<HistoryRow>,
+    history_selection: Option<HistorySelection>,
+    grid_selecting: bool,
+    history_selecting: bool,
+    last_rect: Rect,
+    content_rect: Rect,
+    last_id: egui::Id,
+    auto_copy: bool,
+}
+
+impl TerminalView {
+    pub fn new(font_size: f32, history_capacity: usize) -> Self {
+        let size = TermSize {
+            lines: 24,
+            columns: 80,
+        };
+        let config = Config {
+            scrolling_history: GRID_HISTORY,
+            ..Default::default()
+        };
+        Self {
+            term: Term::new(config, &size, VoidListener),
+            processor: Processor::new(),
+            size,
+            scroll_acc: 0.0,
+            renderer: Renderer::new(),
+            font_size,
+            recorder: HistoryRecorder::new(history_capacity.max(1)),
+            history_view: None,
+            history_galleys: HashMap::new(),
+            history_width: 0.0,
+            history_rows: Vec::new(),
+            history_selection: None,
+            grid_selecting: false,
+            history_selecting: false,
+            last_rect: Rect::NOTHING,
+            content_rect: Rect::NOTHING,
+            last_id: egui::Id::NULL,
+            auto_copy: true,
+        }
+    }
+
+    pub fn set_auto_copy(&mut self, auto_copy: bool) {
+        self.auto_copy = auto_copy;
+    }
+
+    pub fn clear_galley_cache(&mut self) {
+        self.history_galleys.clear();
+    }
+
+    pub fn feed(&mut self, ctx: &egui::Context, bytes: &[u8]) {
+        self.processor.advance(&mut self.term, bytes);
+        self.recorder.feed(bytes);
+        ctx.request_repaint();
+    }
+
+    pub fn is_scrolled(&self) -> bool {
+        self.history_view.is_some()
+    }
+
+    pub fn history_len(&self) -> usize {
+        self.recorder.history().len()
+    }
+
+    pub fn history(&self) -> &HistoryBuffer {
+        self.recorder.history()
+    }
+
+    pub fn view_seq(&self) -> Option<u64> {
+        self.history_view
+            .or_else(|| self.recorder.history().last_seq())
+    }
+
+    pub fn focus_seq(&mut self, seq: u64) {
+        let Some(last) = self.recorder.history().last_seq() else {
+            return;
+        };
+        let first = self.recorder.history().first_seq();
+        let seq = seq.clamp(first, last);
+        let half = (self.size.lines / 2) as u64;
+        self.history_view = Some(seq.saturating_add(half).clamp(first, last));
+        self.term.selection = None;
+    }
+
+    pub fn request_focus(&self, ctx: &egui::Context) {
+        ctx.memory_mut(|memory| memory.request_focus(self.last_id));
+    }
+
+    pub fn clear(&mut self, ctx: &egui::Context) {
+        self.feed(ctx, b"\x1b[2J\x1b[H");
+        self.recorder.clear();
+        self.history_view = None;
+        self.history_galleys.clear();
+        self.history_rows.clear();
+        self.history_selection = None;
+        self.term.selection = None;
+    }
+
+    pub fn show(&mut self, ui: &mut egui::Ui, view: &View<'_>) -> Vec<u8> {
+        let available = ui.available_size();
+        if available.x < 20.0 || available.y < 20.0 {
+            return Vec::new();
+        }
+        let (rect, response) = ui.allocate_exact_size(available, Sense::click_and_drag());
+        self.last_rect = rect;
+        self.last_id = response.id;
+
+        self.renderer.ensure_metrics(ui.ctx(), self.font_size);
+        let (cell_width, row_height, gutter) = {
+            let metrics = self.renderer.metrics.as_ref().unwrap();
+            let gutter = if view.timestamps {
+                (metrics.stamp_width + 10.0).min(rect.width() * 0.4)
+            } else {
+                0.0
+            };
+            (metrics.cell_width, metrics.row_height, gutter)
+        };
+        let content = Rect::from_min_max(
+            Pos2::new(rect.left() + gutter, rect.top()),
+            rect.max,
+        );
+        self.content_rect = content;
+
+        let columns = ((content.width() / cell_width).floor() as usize).max(2);
+        let lines = ((content.height() / row_height).floor() as usize).max(1);
+        if columns != self.size.columns || lines != self.size.lines {
+            self.size = TermSize { lines, columns };
+            self.term.resize(self.size);
+            self.scroll_acc = 0.0;
+        }
+
+        if response.gained_focus() {
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::IMEAllowed(true));
+        }
+
+        if response.hovered() {
+            let (delta, shift) =
+                ui.input(|input| (input.smooth_scroll_delta, input.modifiers.shift));
+            let delta = if shift { delta.x } else { delta.y };
+            self.scroll_acc += delta;
+            let rows = (self.scroll_acc / row_height).trunc() as i32;
+            if rows != 0 {
+                self.scroll_acc -= rows as f32 * row_height;
+                self.scroll_history(rows);
+                ui.ctx().request_repaint();
+            }
+        }
+
+        let input = self.collect_input(ui, &response, view.capture_keys);
+        if !input.is_empty() {
+            self.history_view = None;
+            self.history_selection = None;
+            self.term.selection = None;
+        }
+
+        self.layout_view(ui, content, view.highlighter);
+        self.handle_pointer(ui, &response, cell_width, row_height, view.blocked);
+
+        ui.painter_at(rect).rect_filled(rect, 0.0, TERM_BG);
+        if self.history_view.is_some() && !self.history_rows.is_empty() {
+            draw_history(
+                ui,
+                content,
+                &self.history_rows,
+                self.recorder.history(),
+                self.history_selection.as_ref(),
+                view.matches,
+                view.current_match,
+            );
+        } else {
+            self.renderer
+                .draw(ui, &self.term, content, self.size, view.highlighter);
+        }
+        if view.timestamps {
+            self.draw_gutter(
+                ui,
+                rect,
+                content,
+                row_height,
+                self.history_view.is_some(),
+            );
+        }
+        input
+    }
+
+    /// 重新排当前历史视图，鼠标选中和绘制共用这一份行布局。
+    fn layout_view(
+        &mut self,
+        ui: &egui::Ui,
+        rect: Rect,
+        highlighter: Option<&Highlighter>,
+    ) {
+        self.history_rows.clear();
+        let Some(view) = self.history_view else {
+            return;
+        };
+        if self.recorder.history().is_empty() {
+            self.history_view = None;
+            return;
+        }
+        let first = self.recorder.history().first_seq();
+        let view = view.max(first);
+        self.history_view = Some(view);
+        self.prepare_history_cache(rect.width());
+        let metrics = self.renderer.metrics.as_ref().unwrap();
+        self.history_rows = layout_history(
+            ui,
+            rect,
+            self.recorder.history(),
+            view,
+            &mut self.history_galleys,
+            metrics,
+            highlighter,
+        );
+    }
+
+    /// 在终端左侧画时间戳，时间戳不属于终端内容。
+    fn draw_gutter(
+        &mut self,
+        ui: &egui::Ui,
+        rect: Rect,
+        content: Rect,
+        row_height: f32,
+        history_view: bool,
+    ) {
+        let gutter = Rect::from_min_max(
+            rect.min,
+            Pos2::new(content.left(), rect.bottom()),
+        );
+        if gutter.width() <= 0.0 {
+            return;
+        }
+        let painter = ui.painter_at(gutter);
+        painter.rect_filled(gutter, 0.0, TERM_BG);
+        let metrics = self.renderer.metrics.as_ref().unwrap();
+        let font = metrics.stamp_font.clone();
+        let x = gutter.right() - 6.0;
+
+        if history_view {
+            for row in &self.history_rows {
+                let Some(line) = self.recorder.history().get(row.seq) else {
+                    continue;
+                };
+                let text = stamp::text(line.epoch_ms);
+                if text.is_empty() {
+                    continue;
+                }
+                painter.text(
+                    Pos2::new(x, row.origin.y + row_height * 0.5),
+                    Align2::RIGHT_CENTER,
+                    text,
+                    font.clone(),
+                    STAMP_COLOR,
+                );
+            }
+            return;
+        }
+
+        if self.term.mode().contains(TermMode::ALT_SCREEN) {
+            return;
+        }
+        let cursor_row = self.term.grid().cursor.point.line.0
+            + self.term.grid().display_offset() as i32;
+        let stamps = stamp::live_stamps(
+            self.recorder.history(),
+            self.recorder.current_width(),
+            self.recorder.current_started_ms(),
+            cursor_row,
+            self.size.lines,
+            self.size.columns,
+        );
+        for (row, epoch) in stamps.iter().enumerate() {
+            let Some(epoch) = epoch else {
+                continue;
+            };
+            let text = stamp::text(*epoch);
+            if text.is_empty() {
+                continue;
+            }
+            painter.text(
+                Pos2::new(x, content.top() + row as f32 * row_height + row_height * 0.5),
+                Align2::RIGHT_CENTER,
+                text,
+                font.clone(),
+                STAMP_COLOR,
+            );
+        }
+    }
+
+    fn handle_pointer(
+        &mut self,
+        ui: &egui::Ui,
+        response: &egui::Response,
+        cell_width: f32,
+        row_height: f32,
+        blocked: Rect,
+    ) {
+        let Some(pos) = response.interact_pointer_pos() else {
+            return;
+        };
+        if blocked.contains(pos) {
+            return;
+        }
+        let (pressed, down, released) = ui.input(|input| {
+            (
+                input.pointer.primary_pressed(),
+                input.pointer.primary_down(),
+                input.pointer.button_released(egui::PointerButton::Primary),
+            )
+        });
+
+        if pressed && self.last_rect.contains(pos) {
+            response.request_focus();
+            self.history_selection = None;
+            self.term.selection = None;
+            self.grid_selecting = false;
+            self.history_selecting = false;
+
+            if self.content_rect.contains(pos) {
+                if self.history_view.is_some() {
+                    if let Some(text_pos) = self.history_text_pos(pos) {
+                        self.history_selection = Some(HistorySelection::new(text_pos));
+                        self.history_selecting = true;
+                    }
+                } else if let Some((point, side)) =
+                    self.grid_point(pos, cell_width, row_height)
+                {
+                    self.term.selection =
+                        Some(Selection::new(SelectionType::Simple, point, side));
+                    self.grid_selecting = true;
+                }
+            }
+        }
+
+        if down && (self.grid_selecting || self.history_selecting) {
+            if self.history_selecting {
+                if let Some(text_pos) = self.history_text_pos(pos) {
+                    if let Some(selection) = self.history_selection.as_mut() {
+                        selection.set_focus(text_pos);
+                    }
+                }
+            } else if let Some((point, side)) = self.grid_point(pos, cell_width, row_height) {
+                if let Some(selection) = self.term.selection.as_mut() {
+                    selection.update(point, side);
+                }
+            }
+        }
+
+        if released && (self.grid_selecting || self.history_selecting) {
+            self.finish_selection(ui.ctx());
+            self.grid_selecting = false;
+            self.history_selecting = false;
+        }
+
+        let triple = response.triple_clicked();
+        let double = response.double_clicked();
+        if (triple || double) && self.content_rect.contains(pos) {
+            if self.history_view.is_some() {
+                if let Some(text_pos) = self.history_text_pos(pos) {
+                    let selection = if triple {
+                        HistorySelection::line_at(self.recorder.history(), text_pos)
+                    } else {
+                        HistorySelection::word_at(self.recorder.history(), text_pos)
+                    };
+                    if let Some(selection) = selection {
+                        self.history_selection = Some(selection);
+                        self.finish_selection(ui.ctx());
+                    }
+                }
+            } else if let Some((point, side)) = self.grid_point(pos, cell_width, row_height) {
+                let kind = if triple {
+                    SelectionType::Lines
+                } else {
+                    SelectionType::Semantic
+                };
+                self.term.selection = Some(Selection::new(kind, point, side));
+                self.finish_selection(ui.ctx());
+            }
+            ui.ctx().request_repaint();
+        }
+    }
+
+    fn finish_selection(&mut self, ctx: &egui::Context) {
+        let empty_history = self
+            .history_selection
+            .map(|selection| selection.is_empty())
+            .unwrap_or(true);
+        if empty_history {
+            if self.history_selecting {
+                self.history_selection = None;
+            }
+        } else if self.auto_copy {
+            self.copy_active_selection(ctx);
+        }
+
+        let empty_grid = self
+            .term
+            .selection
+            .as_ref()
+            .map(|selection| selection.is_empty())
+            .unwrap_or(true);
+        if empty_grid {
+            if self.grid_selecting {
+                self.term.selection = None;
+            }
+        } else if self.auto_copy {
+            self.copy_active_selection(ctx);
+        }
+    }
+
+    fn copy_active_selection(&self, ctx: &egui::Context) -> bool {
+        if let Some(selection) = &self.history_selection {
+            if !selection.is_empty() {
+                let text = selection.text(self.recorder.history());
+                if !text.is_empty() {
+                    ctx.copy_text(text);
+                    return true;
+                }
+            }
+        }
+        if let Some(selection) = &self.term.selection {
+            if !selection.is_empty() {
+                if let Some(text) = self.term.selection_to_string() {
+                    if !text.is_empty() {
+                        ctx.copy_text(text);
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    fn grid_point(&self, pos: Pos2, cell_width: f32, row_height: f32) -> Option<(Point, Side)> {
+        let rect = self.content_rect;
+        let x = pos.x.clamp(rect.left(), (rect.right() - 0.5).max(rect.left()));
+        let y = pos.y.clamp(rect.top(), (rect.bottom() - 0.5).max(rect.top()));
+        let column = (((x - rect.left()) / cell_width).floor() as usize)
+            .min(self.size.columns.saturating_sub(1));
+        let row = (((y - rect.top()) / row_height).floor() as usize)
+            .min(self.size.lines.saturating_sub(1));
+        let fraction = (x - rect.left()) / cell_width - column as f32;
+        let side = if fraction < 0.5 {
+            Side::Left
+        } else {
+            Side::Right
+        };
+        let offset = self.term.grid().display_offset();
+        Some((
+            viewport_to_point(offset, Point::new(row, Column(column))),
+            side,
+        ))
+    }
+
+    fn history_text_pos(&self, pos: Pos2) -> Option<TextPos> {
+        let rows = &self.history_rows;
+        let first = rows.first()?;
+        let last = rows.last()?;
+        let row = if pos.y < last.rect.top() {
+            last
+        } else if pos.y >= first.rect.bottom() {
+            first
+        } else {
+            rows.iter()
+                .find(|row| pos.y >= row.rect.top() && pos.y < row.rect.bottom())
+                .unwrap_or(first)
+        };
+        let line = self.recorder.history().get(row.seq)?;
+        if line.text.is_empty() {
+            return Some(TextPos::new(row.seq, 0));
+        }
+        let cursor = row.galley.cursor_from_pos(Vec2::new(
+            pos.x - row.origin.x,
+            pos.y - row.origin.y,
+        ));
+        Some(TextPos::new(
+            row.seq,
+            char_to_byte(&line.text, cursor.index),
+        ))
+    }
+
+    fn scroll_history(&mut self, steps: i32) {
+        let Some(last) = self.recorder.history().last_seq() else {
+            self.history_view = None;
+            return;
+        };
+        let first = self.recorder.history().first_seq();
+        let previous = self.history_view;
+        if steps > 0 {
+            let anchor = self.history_view.unwrap_or(last);
+            self.history_view = Some(anchor.saturating_sub(steps as u64).max(first));
+        } else if steps < 0 {
+            let Some(current) = self.history_view else {
+                return;
+            };
+            let target = current.saturating_add((-steps) as u64);
+            if target >= last {
+                self.history_view = None;
+            } else {
+                self.history_view = Some(target);
+            }
+        }
+        if previous.is_none() && self.history_view.is_some() {
+            self.term.selection = None;
+        }
+        if self.history_view.is_none() {
+            self.history_selection = None;
+        }
+    }
+
+    fn prepare_history_cache(&mut self, width: f32) {
+        if (self.history_width - width).abs() > 0.5 {
+            self.history_width = width;
+            self.history_galleys.clear();
+        }
+        if self.history_galleys.len() > HISTORY_GALLEY_CACHE {
+            self.history_galleys.clear();
+        }
+    }
+
+    fn collect_input(
+        &mut self,
+        ui: &egui::Ui,
+        response: &egui::Response,
+        capture_keys: bool,
+    ) -> Vec<u8> {
+        let mut out = Vec::new();
+        if capture_keys || !response.has_focus() {
+            return out;
+        }
+        let app_cursor = self.term.mode().contains(TermMode::APP_CURSOR);
+        let bracketed = self.term.mode().contains(TermMode::BRACKETED_PASTE);
+        let shift_held = ui.input(|input| input.modifiers.shift);
+        let mut copy_requested = false;
+        let mut scroll_steps = 0i32;
+        ui.input(|input| {
+            for event in &input.events {
+                match event {
+                    Event::Text(text) => out.extend_from_slice(text.as_bytes()),
+                    Event::Paste(text) => {
+                        out.extend_from_slice(&paste_bytes(text, bracketed));
+                    }
+                    Event::Copy => copy_requested = true,
+                    Event::Cut => out.push(0x18),
+                    Event::Ime(ImeEvent::Commit(text)) => {
+                        out.extend_from_slice(text.as_bytes());
+                    }
+                    Event::Key {
+                        key,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } => {
+                        if modifiers.shift
+                            && matches!(*key, Key::PageUp | Key::PageDown)
+                        {
+                            let page = self.size.lines as i32;
+                            scroll_steps += if *key == Key::PageUp { page } else { -page };
+                            continue;
+                        }
+                        if modifiers.ctrl && *key == Key::F {
+                            continue;
+                        }
+                        collect_key(*key, *modifiers, app_cursor, &mut out);
+                    }
+                    _ => {}
+                }
+            }
+        });
+        if copy_requested && !self.copy_active_selection(ui.ctx()) && !shift_held {
+            out.push(0x03);
+        }
+        if scroll_steps != 0 {
+            self.scroll_history(scroll_steps);
+            ui.ctx().request_repaint();
+        }
+        out
+    }
+}
+
+fn paste_bytes(text: &str, bracketed: bool) -> Vec<u8> {
+    let mut normalized = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\r' => {
+                normalized.push('\r');
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+            }
+            '\n' => normalized.push('\r'),
+            _ => normalized.push(c),
+        }
+    }
+    if !bracketed {
+        return normalized.into_bytes();
+    }
+    let mut out = Vec::with_capacity(normalized.len() + 12);
+    out.extend_from_slice(b"\x1b[200~");
+    out.extend_from_slice(normalized.as_bytes());
+    out.extend_from_slice(b"\x1b[201~");
+    out
+}
+
+fn collect_key(key: Key, modifiers: Modifiers, app_cursor: bool, out: &mut Vec<u8>) {
+    if modifiers.ctrl && !modifiers.alt {
+        if let Some(byte) = ctrl_byte(key) {
+            out.push(byte);
+            return;
+        }
+    }
+    let sequence: Option<&[u8]> = match key {
+        Key::Enter => Some(b"\r"),
+        Key::Tab if modifiers.shift => Some(b"\x1b[Z"),
+        Key::Tab => Some(b"\t"),
+        Key::Backspace => Some(b"\x7f"),
+        Key::Escape => Some(b"\x1b"),
+        Key::ArrowUp => Some(if app_cursor { b"\x1bOA" } else { b"\x1b[A" }),
+        Key::ArrowDown => Some(if app_cursor { b"\x1bOB" } else { b"\x1b[B" }),
+        Key::ArrowRight => Some(if app_cursor { b"\x1bOC" } else { b"\x1b[C" }),
+        Key::ArrowLeft => Some(if app_cursor { b"\x1bOD" } else { b"\x1b[D" }),
+        Key::Home => Some(if app_cursor { b"\x1bOH" } else { b"\x1b[H" }),
+        Key::End => Some(if app_cursor { b"\x1bOF" } else { b"\x1b[F" }),
+        Key::PageUp => Some(b"\x1b[5~"),
+        Key::PageDown => Some(b"\x1b[6~"),
+        Key::Insert => Some(b"\x1b[2~"),
+        Key::Delete => Some(b"\x1b[3~"),
+        Key::F1 => Some(b"\x1bOP"),
+        Key::F2 => Some(b"\x1bOQ"),
+        Key::F3 => Some(b"\x1bOR"),
+        Key::F4 => Some(b"\x1bOS"),
+        Key::F5 => Some(b"\x1b[15~"),
+        Key::F6 => Some(b"\x1b[17~"),
+        Key::F7 => Some(b"\x1b[18~"),
+        Key::F8 => Some(b"\x1b[19~"),
+        Key::F9 => Some(b"\x1b[20~"),
+        Key::F10 => Some(b"\x1b[21~"),
+        Key::F11 => Some(b"\x1b[23~"),
+        Key::F12 => Some(b"\x1b[24~"),
+        _ => None,
+    };
+    if let Some(bytes) = sequence {
+        out.extend_from_slice(bytes);
+    }
+}
+
+fn ctrl_byte(key: Key) -> Option<u8> {
+    let letter = match key {
+        Key::A => b'a',
+        Key::B => b'b',
+        Key::C => b'c',
+        Key::D => b'd',
+        Key::E => b'e',
+        Key::F => b'f',
+        Key::G => b'g',
+        Key::H => b'h',
+        Key::I => b'i',
+        Key::J => b'j',
+        Key::K => b'k',
+        Key::L => b'l',
+        Key::M => b'm',
+        Key::N => b'n',
+        Key::O => b'o',
+        Key::P => b'p',
+        Key::Q => b'q',
+        Key::R => b'r',
+        Key::S => b's',
+        Key::T => b't',
+        Key::U => b'u',
+        Key::V => b'v',
+        Key::W => b'w',
+        Key::X => b'x',
+        Key::Y => b'y',
+        Key::Z => b'z',
+        Key::OpenBracket => return Some(0x1b),
+        Key::Backslash => return Some(0x1c),
+        Key::CloseBracket => return Some(0x1d),
+        Key::Num2 => return Some(0x00),
+        _ => return None,
+    };
+    Some(letter - b'a' + 1)
+}
+
+fn font_style(cell: &Cell) -> FontStyle {
+    let bold = cell.flags.contains(Flags::BOLD);
+    let italic = cell.flags.contains(Flags::ITALIC);
+    match (bold, italic) {
+        (true, true) => FontStyle::BoldItalic,
+        (true, false) => FontStyle::Bold,
+        (false, true) => FontStyle::Italic,
+        (false, false) => FontStyle::Regular,
+    }
+}
+
+fn row_overrides(
+    cells: &Row<Cell>,
+    columns: usize,
+    highlighter: &Highlighter,
+) -> Vec<Option<Span>> {
+    let mut out = vec![None; columns];
+    let mut text = String::new();
+    let mut map: Vec<(usize, usize, usize)> = Vec::new();
+    for column in 0..columns {
+        let cell = &cells[Column(column)];
+        if cell.flags.contains(Flags::WIDE_CHAR_SPACER)
+            || cell.flags.contains(Flags::HIDDEN)
+        {
+            continue;
+        }
+        let width = if cell.flags.contains(Flags::WIDE_CHAR) {
+            2
+        } else {
+            1
+        };
+        let byte = text.len();
+        text.push(cell.c);
+        map.push((byte, column, width));
+        if let Some(extra) = cell.zerowidth() {
+            for ch in extra {
+                let byte = text.len();
+                text.push(*ch);
+                map.push((byte, column, width));
+            }
+        }
+    }
+    let trimmed = text.trim_end_matches(' ').len();
+    if trimmed == 0 {
+        return out;
+    }
+    for span in highlighter.spans(&text[..trimmed]) {
+        for &(byte, column, width) in &map {
+            if byte >= span.start && byte < span.end {
+                for target in out
+                    .iter_mut()
+                    .take((column + width).min(columns))
+                    .skip(column)
+                {
+                    *target = Some(span);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn cell_colors(cell: &Cell) -> (Color32, Color32) {
+    let mut foreground = ansi_color(cell.fg);
+    let mut background = ansi_color(cell.bg);
+    if cell.flags.contains(Flags::INVERSE) {
+        std::mem::swap(&mut foreground, &mut background);
+    }
+    if cell.flags.contains(Flags::DIM) {
+        foreground = foreground.gamma_multiply(0.65);
+    }
+    (foreground, background)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paste_normalizes_line_endings() {
+        assert_eq!(paste_bytes("a\r\nb\nc\rd", false), b"a\rb\rc\rd");
+    }
+
+    #[test]
+    fn paste_wraps_when_bracketed() {
+        assert_eq!(
+            paste_bytes("a\nb", true),
+            b"\x1b[200~a\rb\x1b[201~"
+        );
+    }
+
+    fn test_term(text: &[u8]) -> Term<VoidListener> {
+        let size = TermSize {
+            lines: 2,
+            columns: 20,
+        };
+        let config = Config {
+            scrolling_history: 10,
+            ..Default::default()
+        };
+        let mut term = Term::new(config, &size, VoidListener);
+        let mut processor: Processor<StdSyncHandler> = Processor::new();
+        processor.advance(&mut term, text);
+        term
+    }
+
+    fn error_highlighter() -> Highlighter {
+        Highlighter::new(&[serial_core::HighlightRule {
+            id: "error".into(),
+            name: "error".into(),
+            pattern: "ERROR".into(),
+            color: "#ff0000".into(),
+            bold: true,
+            enabled: true,
+            custom: true,
+        }])
+    }
+
+    #[test]
+    fn highlights_grid_columns() {
+        let term = test_term(b"ERROR ok");
+        let highlighter = error_highlighter();
+        let overrides = row_overrides(&term.grid()[Line(0)], 20, &highlighter);
+        assert_eq!(
+            overrides[0].map(|span| span.color),
+            Some(Color32::from_rgb(255, 0, 0))
+        );
+        assert!(overrides[0].unwrap().bold);
+        assert!(overrides[5].is_none());
+    }
+
+    #[test]
+    fn highlights_after_wide_character() {
+        let term = test_term("中ERROR".as_bytes());
+        let highlighter = error_highlighter();
+        let overrides = row_overrides(&term.grid()[Line(0)], 20, &highlighter);
+        assert!(overrides[1].is_none());
+        assert!(overrides[2].is_some());
+        assert!(overrides[6].is_some());
+        assert!(overrides[7].is_none());
+    }
+
+    #[test]
+    fn copies_simple_grid_selection() {
+        let size = TermSize {
+            lines: 4,
+            columns: 20,
+        };
+        let config = Config {
+            scrolling_history: 10,
+            ..Default::default()
+        };
+        let mut term = Term::new(config, &size, VoidListener);
+        let mut processor: Processor<StdSyncHandler> = Processor::new();
+        processor.advance(&mut term, b"hello world\r\nsecond line");
+
+        term.selection = Some(Selection::new(
+            SelectionType::Simple,
+            Point::new(Line(0), Column(0)),
+            Side::Left,
+        ));
+        if let Some(selection) = term.selection.as_mut() {
+            selection.update(Point::new(Line(0), Column(4)), Side::Right);
+        }
+        assert_eq!(term.selection_to_string().as_deref(), Some("hello"));
+    }
+}
