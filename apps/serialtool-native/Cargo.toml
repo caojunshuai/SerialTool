@@ -6,6 +6,7 @@ edition = "2021"
 [dependencies]
 eframe = { version = "0.32", default-features = false, features = ["glow", "default_fonts"] }
 alacritty_terminal = "0.26"
+arboard = "3"
 chrono = "0.4"
 fancy-regex = "0.16"
 serial-core = { path = "../../crates/serial-core" }

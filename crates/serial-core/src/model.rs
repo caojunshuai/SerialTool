@@ -110,6 +110,10 @@ pub struct Settings {
     pub shortcut_search: String,
     /// 快捷键：聚焦发送框
     pub shortcut_focus_send: String,
+    /// 快捷键：清屏
+    pub shortcut_clear: String,
+    /// 终端右键行为：menu（默认）/ copy / paste
+    pub right_click: String,
     /// None 表示使用内置默认规则
     pub highlight_rules: Option<Vec<HighlightRule>>,
 }
@@ -130,6 +134,8 @@ impl Default for Settings {
             enhance: true,
             shortcut_search: "Ctrl+F".into(),
             shortcut_focus_send: "Alt+S".into(),
+            shortcut_clear: "Ctrl+Shift+L".into(),
+            right_click: "menu".into(),
             highlight_rules: None,
         }
     }
@@ -164,6 +170,8 @@ mod tests {
         let settings: Settings = serde_json::from_str("{}").unwrap();
         assert_eq!(settings.max_lines, 200_000);
         assert_eq!(settings.log_mode, "text");
+        assert_eq!(settings.shortcut_clear, "Ctrl+Shift+L");
+        assert_eq!(settings.right_click, "menu");
         assert!(settings.record_timestamps);
     }
 

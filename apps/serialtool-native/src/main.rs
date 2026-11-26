@@ -29,7 +29,7 @@ const MAX_FEED_BYTES: usize = 256 * 1024;
 const TAB_WIDTH: f32 = 192.0;
 const TAB_HEIGHT: f32 = 40.0;
 const TOOLBAR_HEIGHT: f32 = 36.0;
-const SENDBAR_HEIGHT: f32 = 60.0;
+const SENDBAR_HEIGHT: f32 = 52.0;
 const STATUS_HEIGHT: f32 = 32.0;
 
 const SIDEBAR_DEFAULT: f32 = 304.0;
@@ -345,7 +345,7 @@ impl Tab {
             })
             .color(theme::text_faint());
             let response = ui.add_sized(
-                [input_width, 34.0],
+                [input_width, 32.0],
                 egui::TextEdit::singleline(&mut self.send_text)
                     .font(egui::TextStyle::Monospace)
                     .vertical_align(egui::Align::Center)
@@ -413,7 +413,7 @@ impl Tab {
             )
             .fill(theme::accent())
             .corner_radius(8.0)
-            .min_size(egui::vec2(78.0, 34.0));
+            .min_size(egui::vec2(78.0, 32.0));
             if ui.add_enabled(can_send, button).clicked() {
                 self.send_current();
             }
@@ -1191,25 +1191,22 @@ impl App {
                 }
             }
 
-            if self.tabs.len() > 1 {
-                ui.label(
-                    RichText::new("|")
-                        .size(11.5)
-                        .monospace()
-                        .color(theme::muted()),
-                );
-                ui.label(
-                    RichText::new(format!("会话 {}", self.tabs.len()))
-                        .size(11.5)
-                        .monospace()
-                        .color(theme::text_faint()),
-                );
-            }
-
             ui.with_layout(
                 egui::Layout::right_to_left(egui::Align::Center),
                 |ui| {
                     ui.add_space(12.0);
+                    ui.label(
+                        RichText::new(format!("{} 个会话", self.tabs.len()))
+                            .size(11.5)
+                            .monospace()
+                            .color(theme::text_faint()),
+                    );
+                    ui.label(
+                        RichText::new("|")
+                            .size(11.5)
+                            .monospace()
+                            .color(theme::muted()),
+                    );
                     ui.label(
                         RichText::new(format!("内存 {:.0} MB", self.mem_mb))
                             .size(11.5)
@@ -1241,9 +1238,20 @@ impl eframe::App for App {
             &self.settings.shortcut_focus_send,
             "Alt+S",
         );
+        let clear_pressed = shortcut_pressed(
+            ctx,
+            &self.settings.shortcut_clear,
+            "Ctrl+Shift+L",
+        );
         if focus_send_pressed && !dialog_open {
             if let Some(tab) = self.tabs.get_mut(self.active) {
                 tab.send_focus = true;
+            }
+        }
+        if clear_pressed && !dialog_open {
+            if let Some(tab) = self.tabs.get_mut(self.active) {
+                tab.pending_text.clear();
+                tab.terminal.clear(ctx);
             }
         }
         if !dialog_open {
@@ -1334,7 +1342,7 @@ impl eframe::App for App {
                 .frame(
                     egui::Frame::new()
                         .fill(theme::panel())
-                        .inner_margin(egui::Margin::symmetric(12, 0)),
+                        .inner_margin(egui::Margin::symmetric(10, 0)),
                 )
                 .show(ctx, |ui| {
                     top_line(ui);
@@ -1386,7 +1394,13 @@ impl eframe::App for App {
                         || self.settings_dialog.open
                         || self.macro_dialog.open;
                     let tab = &mut self.tabs[index];
-                    let capture = modal_open || focus_send_pressed;
+                    let capture = modal_open || focus_send_pressed || clear_pressed;
+                    let clear_shortcut =
+                        if self.settings.shortcut_clear.trim().is_empty() {
+                            "Ctrl+Shift+L"
+                        } else {
+                            self.settings.shortcut_clear.as_str()
+                        };
                     let highlighter = if self.settings.enhance
                         && !self.highlighter.is_empty()
                     {
@@ -1403,6 +1417,10 @@ impl eframe::App for App {
                         case_sensitive: tab.search.case_sensitive,
                         use_regex: tab.search.use_regex,
                         timestamps: self.settings.timestamps,
+                        right_click: terminal::RightClick::from_setting(
+                            &self.settings.right_click,
+                        ),
+                        clear_shortcut,
                         highlighter,
                     };
                     let input = tab.terminal.show(ui, &view);

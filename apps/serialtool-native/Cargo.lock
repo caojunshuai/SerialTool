@@ -2085,6 +2085,7 @@ name = "serialtool-native"
 version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
+ "arboard",
  "chrono",
  "eframe",
  "fancy-regex",

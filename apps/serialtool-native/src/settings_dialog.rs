@@ -18,6 +18,12 @@ const SECTIONS: [(Section, &str); 5] = [
 
 const DEFAULT_SEARCH_SHORTCUT: &str = "Ctrl+F";
 const DEFAULT_FOCUS_SEND_SHORTCUT: &str = "Alt+S";
+const DEFAULT_CLEAR_SHORTCUT: &str = "Ctrl+Shift+L";
+const RIGHT_CLICK_MODES: [(&str, &str); 3] = [
+    ("copy", "复制"),
+    ("paste", "粘贴"),
+    ("menu", "菜单"),
+];
 const MAX_LINES: usize = 1_000_000;
 const DEFAULT_MAX_LINES: usize = 200_000;
 
@@ -34,6 +40,7 @@ enum Section {
 enum ShortcutTarget {
     Search,
     FocusSend,
+    Clear,
 }
 
 #[derive(Default)]
@@ -325,7 +332,7 @@ impl SettingsDialog {
     ) {
         section_title(ui, "快捷键");
         ui.label(
-            RichText::new("点击输入框后直接按下组合键，Esc 取消")
+            RichText::new("点击快捷键框后直接按下组合键，Esc 取消")
                 .size(11.5)
                 .color(theme::text_faint()),
         );
@@ -346,6 +353,16 @@ impl SettingsDialog {
             settings,
             actions,
         );
+        self.shortcut_row(
+            ui,
+            "清屏",
+            DEFAULT_CLEAR_SHORTCUT,
+            ShortcutTarget::Clear,
+            settings,
+            actions,
+        );
+        ui.add_space(10.0);
+        self.right_click_row(ui, settings, actions);
         if let Some(error) = &self.error {
             ui.add_space(4.0);
             ui.label(RichText::new(error).size(12.5).color(theme::red()));
@@ -365,6 +382,7 @@ impl SettingsDialog {
         let value = match target {
             ShortcutTarget::Search => settings.shortcut_search.clone(),
             ShortcutTarget::FocusSend => settings.shortcut_focus_send.clone(),
+            ShortcutTarget::Clear => settings.shortcut_clear.clone(),
         };
         form_row(ui, label, |ui| {
             let text = RichText::new(if capturing {
@@ -401,10 +419,36 @@ impl SettingsDialog {
                     ShortcutTarget::FocusSend => {
                         settings.shortcut_focus_send = default.to_string();
                     }
+                    ShortcutTarget::Clear => {
+                        settings.shortcut_clear = default.to_string();
+                    }
                 }
                 actions.save = true;
             }
         });
+    }
+
+    fn right_click_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        settings: &mut Settings,
+        actions: &mut Actions,
+    ) {
+        let mut value = settings.right_click.clone();
+        form_row(ui, "右键单击", |ui| {
+            egui::ComboBox::from_id_salt("settings-right-click")
+                .width(180.0)
+                .selected_text(right_click_label(&value))
+                .show_ui(ui, |ui| {
+                    for (name, label) in RIGHT_CLICK_MODES {
+                        ui.selectable_value(&mut value, name.to_string(), label);
+                    }
+                });
+        });
+        if value != settings.right_click {
+            settings.right_click = value;
+            actions.save = true;
+        }
     }
 
     fn handle_capture(
@@ -445,17 +489,25 @@ impl SettingsDialog {
             self.error = None;
             return;
         };
-        let other = match target {
-            ShortcutTarget::Search => settings.shortcut_focus_send.clone(),
-            ShortcutTarget::FocusSend => settings.shortcut_search.clone(),
+        let others: [&String; 2] = match target {
+            ShortcutTarget::Search => {
+                [&settings.shortcut_focus_send, &settings.shortcut_clear]
+            }
+            ShortcutTarget::FocusSend => {
+                [&settings.shortcut_search, &settings.shortcut_clear]
+            }
+            ShortcutTarget::Clear => {
+                [&settings.shortcut_search, &settings.shortcut_focus_send]
+            }
         };
-        if label == other {
+        if others.iter().any(|other| label == **other) {
             self.error = Some("与另一个快捷键重复".into());
             return;
         }
         match target {
             ShortcutTarget::Search => settings.shortcut_search = label,
             ShortcutTarget::FocusSend => settings.shortcut_focus_send = label,
+            ShortcutTarget::Clear => settings.shortcut_clear = label,
         }
         self.error = None;
         actions.save = true;
@@ -739,6 +791,13 @@ fn color_from_hex(value: &str) -> Color32 {
         (value >> 8) as u8,
         value as u8,
     )
+}
+
+fn right_click_label(value: &str) -> &'static str {
+    RIGHT_CLICK_MODES
+        .iter()
+        .find(|(name, _)| *name == value)
+        .map_or("菜单", |(_, label)| *label)
 }
 
 fn color_to_hex(color: Color32) -> String {

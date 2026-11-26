@@ -19,9 +19,34 @@ Windows 串口调试 / 日志查看工具，Rust 原生桌面应用。
 | 搜索 | `Ctrl+F`，全部匹配高亮 + 当前项高亮 + 计数，可改快捷键 |
 | 录制 | 按端口建子目录，输出文本日志、原始字节或两者 |
 | 快捷发送 | 文本 / HEX、结尾 CRLF/CR/LF、循环发送、`Ctrl+1..9` 快捷触发 |
-| 设置 | 主题、字号、终端字体、快捷键、高亮规则、录制目录 |
+| 右键 | 菜单：复制 / 粘贴 / 全选 / 清屏；可改为右键直接复制或直接粘贴 |
+| 快捷键 | 复制 `Shift+Delete`、粘贴 `Shift+Insert`、全选 `Ctrl+Shift+A`、清屏 `Ctrl+Shift+L` |
+| 设置 | 主题、字号、终端字体、快捷键、右键行为、高亮规则、录制目录 |
 | 主题 | 深色、浅色、浅色界面 + 深色终端 |
 | 字体 | 内置 Maple Mono Normal NF CN（中英文等宽、基线一致），可切换系统等宽字体 |
+
+## 技术栈
+
+| 层 | 选型 |
+| --- | --- |
+| 语言 / GUI | Rust 2021、eframe / egui 0.32（glow 后端，立即模式绘制） |
+| 终端语义 | alacritty_terminal 0.26，负责 VTE 解析、网格、选区与模式位 |
+| 串口 | serialport 4.7，独立读写线程 |
+| 文本匹配 | fancy-regex 0.16（搜索与高亮规则） |
+| 剪贴板 | arboard 3 |
+| 文件选择 | rfd 0.18 |
+| 系统信息 | windows-sys 0.61（进程工作集统计） |
+| 配置 | serde + serde_json，camelCase 存储 |
+| 字体 | Maple Mono Normal NF CN，内置并随程序分发（OFL） |
+
+## 关键优化
+
+- **按行存历史**：回滚缓冲存解码后的文本 + 样式段（`VecDeque`），不存单元格矩阵；默认 20 万行、上限 100 万行。VT 网格只保留 2000 行滚动余量，内存与字号、窗口无关。
+- **字体只装一份**：中英文共用内置 Maple，同一基线；字体以 `FontData::from_static` 零拷贝引用 exe 内嵌数据，不读系统字体。空闲私有工作集约 40MB。
+- **渲染缓存**：历史行按宽度缓存 galley（上限 2000 行），宽度变化才重建；宽字符按列定位，不依赖字体推进宽度，避免中英混排错位。
+- **搜索**：查询只编译一次、复用到每一行；输入 150ms 防抖；新日志到达后刷新结果但不移动视口、不改变当前命中；匹配上限 1 万条，超出显示 `N+`。
+- **串口读取**：读线程按 8ms 聚合（行尾 30ms）再交给 UI，避免逐字节重绘；录制直接写文件并按 8ms 刷盘，不经过 UI。
+- **发布配置**：`opt-level = "s"`、LTO、单 codegen unit、strip，换取更小的 exe 与更低的启动开销。
 
 ## 构建
 
@@ -52,14 +77,17 @@ target/release/serialtool-native.exe --demo
 ```
 apps/serialtool-native/    原生桌面应用
   src/main.rs              界面外壳、侧栏、标签、发送框
-  src/terminal.rs          终端网格渲染、选中、粘贴
+  src/terminal.rs          终端网格渲染、选中、右键菜单、粘贴
   src/history.rs           回滚缓冲与样式
+  src/selection.rs         历史选区与文本提取
   src/palette.rs           终端 16 色配色
   src/theme.rs             界面配色、字体安装
   src/settings_dialog.rs   设置弹窗
   src/macros_dialog.rs     快捷命令编辑
   src/highlight.rs         日志高亮
   src/search.rs            搜索
+  src/shortcut.rs          快捷键解析与匹配
+  src/stamp.rs             时间戳列格式与映射
   assets/fonts/            内置 Maple Mono 字体与 OFL 授权
 crates/serial-core/        与 UI 无关的核心库：串口会话、解码、切行、录制、配置
 ```

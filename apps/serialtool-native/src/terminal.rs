@@ -762,6 +762,24 @@ fn span_format(style: Style, metrics: &Metrics) -> TextFormat {
     }
 }
 
+/// 终端右键行为。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RightClick {
+    Menu,
+    Copy,
+    Paste,
+}
+
+impl RightClick {
+    pub fn from_setting(value: &str) -> Self {
+        match value {
+            "copy" => Self::Copy,
+            "paste" => Self::Paste,
+            _ => Self::Menu,
+        }
+    }
+}
+
 /// 一帧的绘制与输入参数。
 pub struct View<'a> {
     pub capture_keys: bool,
@@ -772,6 +790,8 @@ pub struct View<'a> {
     pub case_sensitive: bool,
     pub use_regex: bool,
     pub timestamps: bool,
+    pub right_click: RightClick,
+    pub clear_shortcut: &'a str,
     pub highlighter: Option<&'a Highlighter>,
 }
 
@@ -796,6 +816,8 @@ pub struct TerminalView {
     last_id: egui::Id,
     focus_pending: bool,
     auto_copy: bool,
+    menu_open: bool,
+    menu_pos: Option<Pos2>,
 }
 
 impl TerminalView {
@@ -828,6 +850,8 @@ impl TerminalView {
             last_id: egui::Id::NULL,
             focus_pending: false,
             auto_copy: true,
+            menu_open: false,
+            menu_pos: None,
         }
     }
 
@@ -1004,12 +1028,7 @@ impl TerminalView {
             }
         }
 
-        let input = self.collect_input(ui, &response, view.capture_keys);
-        if !input.is_empty() {
-            self.history_view = None;
-            self.history_selection = None;
-            self.term.selection = None;
-        }
+        let mut input = self.collect_input(ui, &response, view.capture_keys);
 
         self.layout_view(ui, content, view.highlighter);
         self.handle_pointer(
@@ -1019,6 +1038,28 @@ impl TerminalView {
             row_height,
             view.blocked.union(scrollbar_hit),
         );
+
+        let menu = self.handle_right_click(
+            &response,
+            view.right_click,
+            &mut input,
+            view.clear_shortcut,
+        );
+        if !input.is_empty() {
+            self.history_view = None;
+            self.history_selection = None;
+            self.term.selection = None;
+        }
+        if menu.copy {
+            self.copy_active_selection(ui.ctx());
+        }
+        if menu.select_all {
+            self.select_all();
+            response.request_focus();
+        }
+        if menu.clear {
+            self.clear(ui.ctx());
+        }
 
         ui.painter_at(rect).rect_filled(rect, 0.0, bg());
         if self.history_view.is_some() && !self.history_rows.is_empty() {
@@ -1307,6 +1348,130 @@ impl TerminalView {
         false
     }
 
+    fn handle_right_click(
+        &mut self,
+        response: &egui::Response,
+        mode: RightClick,
+        input: &mut Vec<u8>,
+        clear_shortcut: &str,
+    ) -> MenuAction {
+        let mut action = MenuAction::default();
+        if response.secondary_clicked() {
+            if let Some(pos) = response.interact_pointer_pos() {
+                if self.content_rect.contains(pos) {
+                    self.menu_pos = Some(pos);
+                    match mode {
+                        RightClick::Menu => self.menu_open = true,
+                        RightClick::Copy => action.copy = true,
+                        RightClick::Paste => self.paste_clipboard(input),
+                    }
+                }
+            }
+        }
+        if mode == RightClick::Menu {
+            self.show_menu(response, input, clear_shortcut, &mut action);
+        }
+        action
+    }
+
+    fn show_menu(
+        &mut self,
+        response: &egui::Response,
+        input: &mut Vec<u8>,
+        clear_shortcut: &str,
+        action: &mut MenuAction,
+    ) {
+        let has_selection = self.has_selection();
+        let mut open = self.menu_open;
+        let mut paste = false;
+        let frame = egui::Frame::popup(&response.ctx.style())
+            .fill(bg())
+            .stroke(Stroke::new(1.0_f32, fg().gamma_multiply(0.35)))
+            .shadow(egui::epaint::Shadow {
+                offset: [0, 6],
+                blur: 20,
+                spread: 0,
+                color: Color32::from_black_alpha(140),
+            })
+            .inner_margin(egui::Margin::symmetric(14, 6));
+        let popup = egui::Popup::from_response(response)
+            .kind(egui::PopupKind::Menu)
+            .frame(frame)
+            .width(172.0)
+            .open_bool(&mut open)
+            .at_position(self.menu_pos.unwrap_or(response.rect.left_top()));
+        popup.show(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            if menu_item(ui, "复制", "Shift+Delete", has_selection) {
+                action.copy = true;
+                ui.close();
+            }
+            if menu_item(ui, "粘贴", "Shift+Insert", true) {
+                paste = true;
+                ui.close();
+            }
+            if menu_item(ui, "全选", "Ctrl+Shift+A", true) {
+                action.select_all = true;
+                ui.close();
+            }
+            ui.separator();
+            if menu_item(ui, "清屏", clear_shortcut, true) {
+                action.clear = true;
+                ui.close();
+            }
+        });
+        self.menu_open = open;
+        if paste {
+            self.paste_clipboard(input);
+        }
+    }
+
+    fn has_selection(&self) -> bool {
+        let grid = self
+            .term
+            .selection
+            .as_ref()
+            .map(|selection| !selection.is_empty())
+            .unwrap_or(false);
+        let history = self
+            .history_selection
+            .map(|selection| !selection.is_empty())
+            .unwrap_or(false);
+        grid || history
+    }
+
+    fn select_all(&mut self) {
+        let history = self.recorder.history();
+        if let Some(last) = history.last_seq() {
+            let end = history.get(last).map_or(0, |line| line.text.len());
+            let first = history.first_seq();
+            let mut selection = HistorySelection::new(TextPos::new(first, 0));
+            selection.set_focus(TextPos::new(last, end));
+            self.history_selection = Some(selection);
+        }
+        let top = Point::new(Line(0), Column(0));
+        let bottom = Point::new(
+            Line(self.size.lines.saturating_sub(1) as i32),
+            Column(self.size.columns.saturating_sub(1)),
+        );
+        self.term.selection =
+            Some(Selection::new(SelectionType::Lines, top, Side::Left));
+        if let Some(selection) = self.term.selection.as_mut() {
+            selection.update(bottom, Side::Right);
+        }
+    }
+
+    fn paste_clipboard(&mut self, input: &mut Vec<u8>) {
+        let Some(text) = clipboard_text() else {
+            return;
+        };
+        if text.is_empty() {
+            return;
+        }
+        let bracketed = self.term.mode().contains(TermMode::BRACKETED_PASTE);
+        input.extend_from_slice(&paste_bytes(&text, bracketed));
+    }
+
     fn grid_point(&self, pos: Pos2, cell_width: f32, row_height: f32) -> Option<(Point, Side)> {
         let rect = self.content_rect;
         let x = pos.x.clamp(rect.left(), (rect.right() - 0.5).max(rect.left()));
@@ -1495,6 +1660,7 @@ impl TerminalView {
         let bracketed = self.term.mode().contains(TermMode::BRACKETED_PASTE);
         let shift_held = ui.input(|input| input.modifiers.shift);
         let mut copy_requested = false;
+        let mut select_all_requested = false;
         let mut scroll_steps = 0i32;
         ui.input(|input| {
             for event in &input.events {
@@ -1521,6 +1687,22 @@ impl TerminalView {
                             scroll_steps += if *key == Key::PageUp { page } else { -page };
                             continue;
                         }
+                        if modifiers.ctrl
+                            && modifiers.shift
+                            && !modifiers.alt
+                            && *key == Key::A
+                        {
+                            select_all_requested = true;
+                            continue;
+                        }
+                        if modifiers.shift
+                            && !modifiers.ctrl
+                            && !modifiers.alt
+                            && *key == Key::Delete
+                        {
+                            copy_requested = true;
+                            continue;
+                        }
                         collect_key(*key, *modifiers, app_cursor, &mut out);
                     }
                     _ => {}
@@ -1530,12 +1712,69 @@ impl TerminalView {
         if copy_requested && !self.copy_active_selection(ui.ctx()) && !shift_held {
             out.push(0x03);
         }
+        if select_all_requested {
+            self.select_all();
+            ui.ctx().request_repaint();
+        }
         if scroll_steps != 0 {
             self.scroll_history(scroll_steps);
             ui.ctx().request_repaint();
         }
         out
     }
+}
+
+/// 右键菜单里选中的操作，绘制结束后统一执行。
+#[derive(Default)]
+struct MenuAction {
+    copy: bool,
+    select_all: bool,
+    clear: bool,
+}
+
+fn menu_item(
+    ui: &mut egui::Ui,
+    label: &str,
+    shortcut: &str,
+    enabled: bool,
+) -> bool {
+    let width = ui.available_width();
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(width, 26.0), Sense::click());
+    let response = if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    };
+    if enabled && response.hovered() {
+        ui.painter().rect_filled(rect, 5.0, selection_bg());
+    }
+    let color = if enabled {
+        fg()
+    } else {
+        fg().gamma_multiply(0.4)
+    };
+    let painter = ui.painter();
+    painter.text(
+        Pos2::new(rect.left() + 8.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::new(12.5, FontFamily::Proportional),
+        color,
+    );
+    painter.text(
+        Pos2::new(rect.right() - 8.0, rect.center().y),
+        Align2::RIGHT_CENTER,
+        shortcut,
+        FontId::new(11.0, FontFamily::Proportional),
+        color.gamma_multiply(0.75),
+    );
+    enabled && response.clicked()
+}
+
+fn clipboard_text() -> Option<String> {
+    let mut clipboard = arboard::Clipboard::new().ok()?;
+    clipboard.get_text().ok()
 }
 
 fn paste_bytes(text: &str, bracketed: bool) -> Vec<u8> {
@@ -1853,6 +2092,18 @@ mod tests {
             selection.update(Point::new(Line(0), Column(4)), Side::Right);
         }
         assert_eq!(term.selection_to_string().as_deref(), Some("hello"));
+    }
+
+    #[test]
+    fn select_all_covers_whole_history() {
+        let mut view = TerminalView::new(13.0, 100);
+        view.recorder.feed(b"first\r\nsecond\r\n");
+        view.select_all();
+        let selection = view.history_selection.unwrap();
+        assert_eq!(
+            selection.text(view.recorder.history()),
+            "first\nsecond"
+        );
     }
 
     #[test]
