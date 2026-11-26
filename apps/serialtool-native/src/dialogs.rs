@@ -10,6 +10,39 @@ pub const BAUD_RATES: [u32; 9] = [
     1_500_000,
 ];
 
+const LABEL_WIDTH: f32 = 76.0;
+const ROW_HEIGHT: f32 = 32.0;
+
+fn form_label(ui: &mut egui::Ui, label: &str, height: f32) {
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(LABEL_WIDTH, height),
+        egui::Sense::hover(),
+    );
+    ui.painter().text(
+        rect.left_center(),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::new(13.0, egui::FontFamily::Proportional),
+        theme::text_dim(),
+    );
+}
+
+/// 表单行：左侧固定宽度标签，右侧控件从同一列开始。
+pub fn form_row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
+    ui.horizontal(|ui| {
+        form_label(ui, label, ROW_HEIGHT);
+        add(ui);
+    });
+}
+
+/// 多行控件行：标签与控件首行对齐。
+pub fn form_block(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
+    ui.horizontal_top(|ui| {
+        form_label(ui, label, 24.0);
+        add(ui);
+    });
+}
+
 pub struct ProfileDialog {
     pub open: bool,
     editing: bool,
@@ -64,39 +97,50 @@ impl ProfileDialog {
         }
         let mut save_clicked = false;
         let mut cancel_clicked = false;
-        let modal =
-            egui::Modal::new(egui::Id::new("profile-dialog")).show(ctx, |ui| {
-                ui.set_width(520.0);
+        let frame = egui::Frame::popup(&ctx.style())
+            .inner_margin(egui::Margin::symmetric(26, 22));
+        let modal = egui::Modal::new(egui::Id::new("profile-dialog"))
+            .frame(frame)
+            .show(ctx, |ui| {
+                ui.set_width(540.0);
+                ui.spacing_mut().item_spacing.y = 10.0;
                 ui.heading(if self.editing {
                     "编辑连接配置"
                 } else {
                     "新建连接配置"
                 });
-                ui.add_space(10.0);
-
-                ui.label(RichText::new("配置名称").size(11.0).color(theme::text_faint()));
-                let width = ui.available_width();
-                let response = ui.add_sized(
-                    [width, 26.0],
-                    egui::TextEdit::singleline(&mut self.form.name)
-                        .hint_text("例如：开发板 debug 口"),
+                ui.add_space(2.0);
+                ui.label(
+                    RichText::new("参数保存在本机，打开配置即可连接")
+                        .size(12.0)
+                        .color(theme::text_faint()),
                 );
-                if std::mem::take(&mut self.focus_name) {
-                    response.request_focus();
-                }
-                ui.add_space(8.0);
+                ui.add_space(16.0);
 
-                ui.label(RichText::new("串口").size(11.0).color(theme::text_faint()));
-                ui.horizontal(|ui| {
+                form_row(ui, "配置名称", |ui| {
+                    let width = ui.available_width();
+                    let response = ui.add_sized(
+                        [width, 30.0],
+                        egui::TextEdit::singleline(&mut self.form.name)
+                            .vertical_align(egui::Align::Center)
+                            .hint_text("例如：开发板 debug 口"),
+                    );
+                    if std::mem::take(&mut self.focus_name) {
+                        response.request_focus();
+                    }
+                });
+
+                form_row(ui, "串口", |ui| {
                     let current = if self.form.port_name.is_empty() {
                         "未发现串口".to_string()
                     } else {
                         self.form.port_name.clone()
                     };
+                    let width = (ui.available_width() - 76.0).max(140.0);
                     let mut choose = None;
                     egui::ComboBox::from_id_salt("profile-port")
                         .selected_text(current)
-                        .width(300.0)
+                        .width(width)
                         .show_ui(ui, |ui| {
                             let mut found = false;
                             for port in ports {
@@ -126,145 +170,163 @@ impl ProfileDialog {
                     if let Some(name) = choose {
                         self.form.port_name = name;
                     }
-                    if ui.button("刷新").clicked() {
+                    if ui
+                        .add_sized(
+                            [64.0, 30.0],
+                            egui::Button::new(RichText::new("刷新").size(12.5)),
+                        )
+                        .clicked()
+                    {
                         result.refresh_ports = true;
                     }
                 });
-                ui.add_space(8.0);
 
-                egui::Grid::new("profile-params")
-                    .num_columns(2)
-                    .spacing([16.0, 8.0])
-                    .show(ui, |ui| {
-                        ui.label(
-                            RichText::new("波特率").size(11.0).color(theme::text_faint()),
-                        );
-                        egui::ComboBox::from_id_salt("profile-baud")
-                            .selected_text(self.form.baud_rate.to_string())
-                            .width(300.0)
-                            .show_ui(ui, |ui| {
-                                for rate in BAUD_RATES {
-                                    ui.selectable_value(
-                                        &mut self.form.baud_rate,
-                                        rate,
-                                        rate.to_string(),
-                                    );
-                                }
-                            });
-                        ui.end_row();
+                ui.add_space(6.0);
+                ui.separator();
+                ui.add_space(6.0);
 
-                        ui.label(
-                            RichText::new("数据位").size(11.0).color(theme::text_faint()),
-                        );
-                        egui::ComboBox::from_id_salt("profile-data-bits")
-                            .selected_text(self.form.data_bits.to_string())
-                            .width(300.0)
-                            .show_ui(ui, |ui| {
-                                for bits in 5..=8u8 {
-                                    ui.selectable_value(
-                                        &mut self.form.data_bits,
-                                        bits,
-                                        bits.to_string(),
-                                    );
-                                }
-                            });
-                        ui.end_row();
+                form_row(ui, "波特率", |ui| {
+                    let width = ui.available_width();
+                    egui::ComboBox::from_id_salt("profile-baud")
+                        .selected_text(self.form.baud_rate.to_string())
+                        .width(width)
+                        .show_ui(ui, |ui| {
+                            for rate in BAUD_RATES {
+                                ui.selectable_value(
+                                    &mut self.form.baud_rate,
+                                    rate,
+                                    rate.to_string(),
+                                );
+                            }
+                        });
+                });
 
-                        ui.label(
-                            RichText::new("校验位").size(11.0).color(theme::text_faint()),
-                        );
-                        egui::ComboBox::from_id_salt("profile-parity")
-                            .selected_text(parity_text(&self.form.parity))
-                            .width(300.0)
-                            .show_ui(ui, |ui| {
+                form_row(ui, "数据位", |ui| {
+                    let width = ui.available_width();
+                    egui::ComboBox::from_id_salt("profile-data-bits")
+                        .selected_text(self.form.data_bits.to_string())
+                        .width(width)
+                        .show_ui(ui, |ui| {
+                            for bits in 5..=8u8 {
                                 ui.selectable_value(
-                                    &mut self.form.parity,
-                                    "none".into(),
-                                    "None（无）",
+                                    &mut self.form.data_bits,
+                                    bits,
+                                    bits.to_string(),
                                 );
-                                ui.selectable_value(
-                                    &mut self.form.parity,
-                                    "even".into(),
-                                    "Even（偶）",
-                                );
-                                ui.selectable_value(
-                                    &mut self.form.parity,
-                                    "odd".into(),
-                                    "Odd（奇）",
-                                );
-                            });
-                        ui.end_row();
+                            }
+                        });
+                });
 
-                        ui.label(
-                            RichText::new("停止位").size(11.0).color(theme::text_faint()),
-                        );
-                        egui::ComboBox::from_id_salt("profile-stop-bits")
-                            .selected_text(self.form.stop_bits.clone())
-                            .width(300.0)
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(
-                                    &mut self.form.stop_bits,
-                                    "1".into(),
-                                    "1",
-                                );
-                                ui.selectable_value(
-                                    &mut self.form.stop_bits,
-                                    "2".into(),
-                                    "2",
-                                );
-                            });
-                        ui.end_row();
+                form_row(ui, "校验位", |ui| {
+                    let width = ui.available_width();
+                    egui::ComboBox::from_id_salt("profile-parity")
+                        .selected_text(parity_text(&self.form.parity))
+                        .width(width)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut self.form.parity,
+                                "none".into(),
+                                "None（无）",
+                            );
+                            ui.selectable_value(
+                                &mut self.form.parity,
+                                "even".into(),
+                                "Even（偶）",
+                            );
+                            ui.selectable_value(
+                                &mut self.form.parity,
+                                "odd".into(),
+                                "Odd（奇）",
+                            );
+                        });
+                });
 
-                        ui.label(
-                            RichText::new("流控").size(11.0).color(theme::text_faint()),
-                        );
-                        egui::ComboBox::from_id_salt("profile-flow")
-                            .selected_text(flow_text(&self.form.flow_control))
-                            .width(300.0)
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(
-                                    &mut self.form.flow_control,
-                                    "none".into(),
-                                    "无",
-                                );
-                                ui.selectable_value(
-                                    &mut self.form.flow_control,
-                                    "hardware".into(),
-                                    "硬件 RTS/CTS",
-                                );
-                                ui.selectable_value(
-                                    &mut self.form.flow_control,
-                                    "software".into(),
-                                    "软件 XON/XOFF",
-                                );
-                            });
-                        ui.end_row();
-                    });
+                form_row(ui, "停止位", |ui| {
+                    let width = ui.available_width();
+                    egui::ComboBox::from_id_salt("profile-stop-bits")
+                        .selected_text(self.form.stop_bits.clone())
+                        .width(width)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut self.form.stop_bits,
+                                "1".into(),
+                                "1",
+                            );
+                            ui.selectable_value(
+                                &mut self.form.stop_bits,
+                                "2".into(),
+                                "2",
+                            );
+                        });
+                });
 
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
+                form_row(ui, "流控", |ui| {
+                    let width = ui.available_width();
+                    egui::ComboBox::from_id_salt("profile-flow")
+                        .selected_text(flow_text(&self.form.flow_control))
+                        .width(width)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut self.form.flow_control,
+                                "none".into(),
+                                "无",
+                            );
+                            ui.selectable_value(
+                                &mut self.form.flow_control,
+                                "hardware".into(),
+                                "硬件 RTS/CTS",
+                            );
+                            ui.selectable_value(
+                                &mut self.form.flow_control,
+                                "software".into(),
+                                "软件 XON/XOFF",
+                            );
+                        });
+                });
+
+                form_row(ui, "选项", |ui| {
                     ui.checkbox(&mut self.form.dtr, "DTR");
                     ui.checkbox(&mut self.form.rts, "RTS");
                     ui.checkbox(&mut self.form.interactive, "交互式终端");
                 });
 
-                ui.add_space(12.0);
+                ui.add_space(14.0);
                 ui.separator();
+                ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui.button("取消").clicked() {
-                        cancel_clicked = true;
-                    }
-                    let save = egui::Button::new(
-                        RichText::new("保存").size(12.0).color(theme::accent_fg()),
-                    )
-                    .fill(theme::accent())
-                    .corner_radius(4.0);
-                    if ui
-                        .add_enabled(!self.form.port_name.is_empty(), save)
-                        .clicked()
-                    {
-                        save_clicked = true;
-                    }
+                    ui.with_layout(
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            let save = egui::Button::new(
+                                RichText::new("保存")
+                                    .size(13.0)
+                                    .color(theme::accent_fg()),
+                            )
+                            .fill(theme::accent())
+                            .corner_radius(8.0)
+                            .min_size(egui::vec2(88.0, 32.0));
+                            if ui
+                                .add_enabled(
+                                    !self.form.port_name.is_empty(),
+                                    save,
+                                )
+                                .clicked()
+                            {
+                                save_clicked = true;
+                            }
+                            if ui
+                                .add_sized(
+                                    [88.0, 32.0],
+                                    egui::Button::new(
+                                        RichText::new("取消").size(13.0),
+                                    ),
+                                )
+                                .clicked()
+                            {
+                                cancel_clicked = true;
+                            }
+                        },
+                    );
                 });
             });
 

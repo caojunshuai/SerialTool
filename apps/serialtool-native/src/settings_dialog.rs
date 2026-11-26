@@ -3,6 +3,7 @@
 use eframe::egui::{self, Color32, RichText, Stroke};
 use serial_core::{HighlightRule, Settings};
 
+use crate::dialogs::form_row;
 use crate::highlight;
 use crate::shortcut::Shortcut;
 use crate::theme;
@@ -83,24 +84,27 @@ impl SettingsDialog {
         }
         let was_capturing = self.capture.is_some();
         let mut done = false;
-        let modal = egui::Modal::new(egui::Id::new("settings-dialog")).show(
-            ctx,
-            |ui| {
-                ui.set_width(820.0);
+        let frame = egui::Frame::popup(&ctx.style())
+            .inner_margin(egui::Margin::symmetric(26, 22));
+        let modal = egui::Modal::new(egui::Id::new("settings-dialog"))
+            .frame(frame)
+            .show(ctx, |ui| {
+                ui.set_width(860.0);
+                ui.spacing_mut().item_spacing.y = 10.0;
                 ui.horizontal(|ui| {
                     ui.heading("设置");
                     ui.add_space(4.0);
                     ui.label(
                         RichText::new("所有修改自动保存")
-                            .size(11.0)
+                            .size(12.5)
                             .color(theme::text_faint()),
                     );
                 });
-                ui.add_space(10.0);
+                ui.add_space(12.0);
 
                 ui.horizontal_top(|ui| {
                     ui.vertical(|ui| {
-                        ui.set_width(140.0);
+                        ui.set_width(170.0);
                         for (section, label) in SECTIONS {
                             if ui
                                 .selectable_label(self.section == section, label)
@@ -110,33 +114,56 @@ impl SettingsDialog {
                             }
                         }
                     });
-                    ui.add_space(8.0);
+                    ui.add_space(10.0);
                     egui::ScrollArea::vertical()
                         .id_salt("settings-body")
                         .max_height(400.0)
-                        .min_scrolled_height(380.0)
+                        .min_scrolled_height(400.0)
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.vertical(|ui| {
-                                match self.section {
-                                    Section::Appearance => {
-                                        self.appearance(ui, settings, &mut actions);
+                            ui.set_width(680.0);
+                            ui.with_layout(
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| {
+                                    match self.section {
+                                        Section::Appearance => {
+                                            self.appearance(
+                                                ui,
+                                                settings,
+                                                &mut actions,
+                                            );
+                                        }
+                                        Section::Terminal => {
+                                            self.terminal(
+                                                ui,
+                                                settings,
+                                                &mut actions,
+                                            );
+                                        }
+                                        Section::Shortcuts => {
+                                            self.shortcuts(
+                                                ui,
+                                                settings,
+                                                &mut actions,
+                                            );
+                                        }
+                                        Section::Highlight => {
+                                            self.highlight_rules(
+                                                ui,
+                                                settings,
+                                                &mut actions,
+                                            );
+                                        }
+                                        Section::Recording => {
+                                            self.recording(
+                                                ui,
+                                                settings,
+                                                &mut actions,
+                                            );
+                                        }
                                     }
-                                    Section::Terminal => {
-                                        self.terminal(ui, settings, &mut actions);
-                                    }
-                                    Section::Shortcuts => {
-                                        self.shortcuts(ui, settings, &mut actions);
-                                    }
-                                    Section::Highlight => {
-                                        self.highlight_rules(ui, settings, &mut actions);
-                                    }
-                                    Section::Recording => {
-                                        self.recording(ui, settings, &mut actions);
-                                    }
-                                }
-                            });
+                                },
+                            );
                         });
                 });
 
@@ -148,12 +175,12 @@ impl SettingsDialog {
                         |ui| {
                             let done_button = egui::Button::new(
                                 RichText::new("完成")
-                                    .size(12.0)
+                                    .size(13.0)
                                     .color(theme::accent_fg()),
                             )
                             .fill(theme::accent())
-                            .corner_radius(4.0)
-                            .min_size(egui::vec2(72.0, 26.0));
+                            .corner_radius(8.0)
+                            .min_size(egui::vec2(88.0, 32.0));
                             if ui.add(done_button).clicked() {
                                 done = true;
                             }
@@ -187,11 +214,10 @@ impl SettingsDialog {
         actions: &mut Actions,
     ) {
         section_title(ui, "外观");
-        ui.horizontal(|ui| {
-            ui.label("主题");
+        form_row(ui, "主题", |ui| {
             egui::ComboBox::from_id_salt("settings-theme")
                 .selected_text(theme_text(&settings.theme))
-                .width(180.0)
+                .width(240.0)
                 .show_ui(ui, |ui| {
                     for (value, label) in [
                         ("dark", "深色"),
@@ -212,9 +238,7 @@ impl SettingsDialog {
                     }
                 });
         });
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.label("日志字号");
+        form_row(ui, "日志字号", |ui| {
             let mut size = settings.font_size;
             if ui
                 .add(egui::DragValue::new(&mut size).range(10..=24).speed(0.2))
@@ -224,11 +248,9 @@ impl SettingsDialog {
                 actions.font_size = true;
                 actions.save = true;
             }
-            ui.label(RichText::new("px").size(10.0).color(theme::text_faint()));
+            ui.label(RichText::new("px").size(11.5).color(theme::text_faint()));
         });
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.label("终端字体");
+        form_row(ui, "终端字体", |ui| {
             egui::ComboBox::from_id_salt("settings-font-family")
                 .selected_text(font_family_text(&settings.font_family))
                 .width(240.0)
@@ -264,8 +286,7 @@ impl SettingsDialog {
         actions: &mut Actions,
     ) {
         section_title(ui, "终端");
-        ui.horizontal(|ui| {
-            ui.label("回滚行数");
+        form_row(ui, "回滚行数", |ui| {
             let mut lines = settings.max_lines;
             if ui
                 .add(
@@ -286,7 +307,7 @@ impl SettingsDialog {
                 format_count(MAX_LINES),
                 format_count(DEFAULT_MAX_LINES)
             ))
-            .size(10.0)
+            .size(11.5)
             .color(theme::text_faint()),
         );
         ui.add_space(8.0);
@@ -305,10 +326,10 @@ impl SettingsDialog {
         section_title(ui, "快捷键");
         ui.label(
             RichText::new("点击输入框后直接按下组合键，Esc 取消")
-                .size(10.0)
+                .size(11.5)
                 .color(theme::text_faint()),
         );
-        ui.add_space(6.0);
+        ui.add_space(8.0);
         self.shortcut_row(
             ui,
             "打开搜索",
@@ -327,7 +348,7 @@ impl SettingsDialog {
         );
         if let Some(error) = &self.error {
             ui.add_space(4.0);
-            ui.label(RichText::new(error).size(11.0).color(theme::red()));
+            ui.label(RichText::new(error).size(12.5).color(theme::red()));
         }
     }
 
@@ -345,28 +366,34 @@ impl SettingsDialog {
             ShortcutTarget::Search => settings.shortcut_search.clone(),
             ShortcutTarget::FocusSend => settings.shortcut_focus_send.clone(),
         };
-        ui.horizontal(|ui| {
-            ui.label(label);
+        form_row(ui, label, |ui| {
             let text = RichText::new(if capturing {
                 "按下快捷键…".to_string()
             } else {
                 value.clone()
             })
             .monospace()
-            .size(11.0)
+            .size(12.5)
             .color(if capturing {
                 theme::accent()
             } else {
                 theme::text()
             });
             if ui
-                .add_sized([180.0, 24.0], egui::Button::new(text))
+                .add_sized([180.0, 30.0], egui::Button::new(text))
                 .clicked()
             {
                 self.capture = Some(target);
                 self.error = None;
             }
-            if value != default && ui.button("恢复默认").clicked() {
+            if value != default
+                && ui
+                    .add_sized(
+                        [88.0, 30.0],
+                        egui::Button::new(RichText::new("恢复默认").size(12.5)),
+                    )
+                    .clicked()
+            {
                 match target {
                     ShortcutTarget::Search => {
                         settings.shortcut_search = default.to_string();
@@ -465,15 +492,15 @@ impl SettingsDialog {
         });
         ui.label(
             RichText::new("按列表顺序优先匹配，命中后跳过重叠的后续规则")
-                .size(10.0)
+                .size(11.5)
                 .color(theme::text_faint()),
         );
-        ui.add_space(6.0);
+        ui.add_space(8.0);
 
         if self.rules.is_empty() {
             ui.label(
                 RichText::new("还没有高亮规则")
-                    .size(11.0)
+                    .size(12.5)
                     .color(theme::text_faint()),
             );
         }
@@ -481,10 +508,10 @@ impl SettingsDialog {
         let count = self.rules.len();
         for (index, rule) in self.rules.iter_mut().enumerate() {
             egui::Frame::new()
-                .fill(Color32::from_white_alpha(6))
+                .fill(theme::card())
                 .stroke(Stroke::new(1.0_f32, theme::line_soft()))
-                .corner_radius(6.0)
-                .inner_margin(egui::Margin::symmetric(8, 6))
+                .corner_radius(8.0)
+                .inner_margin(egui::Margin::symmetric(10, 8))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
@@ -506,7 +533,7 @@ impl SettingsDialog {
                         }
                         if ui
                             .add_sized(
-                                [130.0, 22.0],
+                                [150.0, 26.0],
                                 egui::TextEdit::singleline(&mut rule.name)
                                     .font(egui::TextStyle::Monospace),
                             )
@@ -525,7 +552,7 @@ impl SettingsDialog {
                                 }
                                 ui.label(
                                     RichText::new(format!("#{}", index + 1))
-                                        .size(10.0)
+                                        .size(11.5)
                                         .monospace()
                                         .color(theme::text_faint()),
                                 );
@@ -534,7 +561,7 @@ impl SettingsDialog {
                     });
                     let width = ui.available_width();
                     let response = ui.add_sized(
-                        [width, 22.0],
+                        [width, 26.0],
                         egui::TextEdit::singleline(&mut rule.pattern)
                             .font(egui::TextStyle::Monospace)
                             .hint_text("正则表达式"),
@@ -545,7 +572,7 @@ impl SettingsDialog {
                     if !highlight::is_valid_pattern(&rule.pattern) {
                         ui.label(
                             RichText::new("正则语法错误，保存后该条会被跳过")
-                                .size(10.0)
+                                .size(11.5)
                                 .color(theme::red()),
                         );
                     }
@@ -573,17 +600,18 @@ impl SettingsDialog {
         section_title(ui, "会话录制");
         ui.label(
             RichText::new("保存位置（按端口建子目录；留空为启动目录下的 record/）")
-                .size(10.0)
+                .size(11.5)
                 .color(theme::text_faint()),
         );
         let mut dir = settings.record_dir.clone().unwrap_or_default();
-        ui.horizontal(|ui| {
+        form_row(ui, "保存位置", |ui| {
             let width = (ui.available_width() - 96.0).max(160.0);
             if ui
                 .add_sized(
-                    [width, 24.0],
+                    [width, 30.0],
                     egui::TextEdit::singleline(&mut dir)
                         .font(egui::TextStyle::Monospace)
+                        .vertical_align(egui::Align::Center)
                         .hint_text("<启动目录>\\record"),
                 )
                 .changed()
@@ -595,17 +623,21 @@ impl SettingsDialog {
                 };
                 actions.save = true;
             }
-            if ui.button("恢复默认").clicked() {
+            if ui
+                .add_sized(
+                    [88.0, 30.0],
+                    egui::Button::new(RichText::new("恢复默认").size(12.5)),
+                )
+                .clicked()
+            {
                 settings.record_dir = None;
                 actions.save = true;
             }
         });
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.label("录制内容");
+        form_row(ui, "录制内容", |ui| {
             egui::ComboBox::from_id_salt("settings-log-mode")
                 .selected_text(log_mode_text(&settings.log_mode))
-                .width(220.0)
+                .width(240.0)
                 .show_ui(ui, |ui| {
                     ui.selectable_value(
                         &mut settings.log_mode,
@@ -635,8 +667,8 @@ impl SettingsDialog {
 }
 
 fn section_title(ui: &mut egui::Ui, title: &str) {
-    ui.label(RichText::new(title).size(12.0).color(theme::text()));
-    ui.add_space(6.0);
+    ui.label(RichText::new(title).size(14.0).color(theme::text()));
+    ui.add_space(8.0);
 }
 
 fn new_rule(index: usize) -> HighlightRule {

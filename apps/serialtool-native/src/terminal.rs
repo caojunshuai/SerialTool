@@ -20,8 +20,10 @@ use eframe::egui::{
 
 use crate::highlight::{Highlighter, Span};
 use crate::history::{HistoryBuffer, HistoryLine, HistoryRecorder, Style};
-use crate::palette::{ansi_color, bg, cursor_color, fg};
-use crate::search::SearchMatch;
+use crate::palette::{
+    ansi_color, bg, cursor_color, fg, scrollbar_thumb, scrollbar_track,
+};
+use crate::search::{SearchMatch, SearchPattern};
 use crate::selection::{HistorySelection, TextPos};
 use crate::stamp;
 use crate::theme;
@@ -29,6 +31,8 @@ use crate::theme;
 /// VT 网格只保留可见屏附近的少量回滚，其余交给历史记录
 const GRID_HISTORY: usize = 2_000;
 const HISTORY_GALLEY_CACHE: usize = 2_000;
+const SCROLLBAR_WIDTH: f32 = 12.0;
+const SCROLLBAR_THUMB_MIN: f32 = 24.0;
 
 fn stamp_color() -> Color32 {
     if theme::terminal_light() {
@@ -47,19 +51,11 @@ fn selection_bg() -> Color32 {
 }
 
 fn match_bg() -> Color32 {
-    if theme::terminal_light() {
-        Color32::from_rgb(0xff, 0xe9, 0xa8)
-    } else {
-        Color32::from_rgba_premultiplied(0x48, 0x3c, 0x27, 0x50)
-    }
+    Color32::from_rgb(79, 80, 169)
 }
 
 fn current_match_bg() -> Color32 {
-    if theme::terminal_light() {
-        Color32::from_rgb(0xf6, 0xc9, 0x45)
-    } else {
-        Color32::from_rgba_premultiplied(0x76, 0x57, 0x3a, 0x90)
-    }
+    Color32::from_rgb(112, 114, 214)
 }
 
 #[derive(Clone, Copy)]
@@ -236,6 +232,7 @@ impl Renderer {
         rect: Rect,
         size: TermSize,
         highlighter: Option<&Highlighter>,
+        search: Option<&SearchPattern>,
     ) {
         let (cell_width, row_height, baseline) = {
             let metrics = self.metrics.as_ref().expect("字体度量未初始化");
@@ -292,6 +289,14 @@ impl Renderer {
                         color,
                     );
                 }
+            }
+
+            if let Some(pattern) = search {
+                let row_rect = Rect::from_min_size(
+                    Pos2::new(rect.left(), y),
+                    Vec2::new(size.columns as f32 * cell_width, row_height),
+                );
+                paint_row_matches(&painter, cells, size.columns, row_rect, pattern);
             }
 
             for column in 0..size.columns {
@@ -498,10 +503,6 @@ fn draw_history(
     painter.rect_filled(rect, 0.0, bg());
 
     for row in rows {
-        painter.galley(row.origin, row.galley.clone(), fg());
-    }
-
-    for row in rows {
         let Some(line) = history.get(row.seq) else {
             continue;
         };
@@ -517,6 +518,10 @@ fn draw_history(
             };
             paint_byte_range(&painter, row, &line.text, item.start, item.end, color);
         }
+    }
+
+    for row in rows {
+        painter.galley(row.origin, row.galley.clone(), fg());
     }
 
     if let Some(selection) = selection {
@@ -763,6 +768,9 @@ pub struct View<'a> {
     pub blocked: Rect,
     pub matches: &'a [SearchMatch],
     pub current_match: Option<usize>,
+    pub search_query: &'a str,
+    pub case_sensitive: bool,
+    pub use_regex: bool,
     pub timestamps: bool,
     pub highlighter: Option<&'a Highlighter>,
 }
@@ -899,10 +907,14 @@ impl TerminalView {
         let Some(last) = self.recorder.history().last_seq() else {
             return;
         };
-        let first = self.recorder.history().first_seq();
-        let seq = seq.clamp(first, last);
+        let Some(min_full) = self.min_full_anchor() else {
+            self.history_view = None;
+            return;
+        };
+        let seq = seq.clamp(min_full, last);
         let half = (self.size.lines / 2) as u64;
-        self.history_view = Some(seq.saturating_add(half).clamp(first, last));
+        self.history_view =
+            Some(seq.saturating_add(half).clamp(min_full, last));
         self.term.selection = None;
     }
 
@@ -956,9 +968,13 @@ impl TerminalView {
             };
             (metrics.cell_width, metrics.row_height, gutter)
         };
+        let scrollbar_hit = Rect::from_min_max(
+            Pos2::new(rect.right() - SCROLLBAR_WIDTH, rect.top()),
+            rect.max,
+        );
         let content = Rect::from_min_max(
             Pos2::new(rect.left() + gutter, rect.top()),
-            rect.max,
+            Pos2::new(rect.right() - SCROLLBAR_WIDTH, rect.bottom()),
         );
         self.content_rect = content;
 
@@ -996,7 +1012,13 @@ impl TerminalView {
         }
 
         self.layout_view(ui, content, view.highlighter);
-        self.handle_pointer(ui, &response, cell_width, row_height, view.blocked);
+        self.handle_pointer(
+            ui,
+            &response,
+            cell_width,
+            row_height,
+            view.blocked.union(scrollbar_hit),
+        );
 
         ui.painter_at(rect).rect_filled(rect, 0.0, bg());
         if self.history_view.is_some() && !self.history_rows.is_empty() {
@@ -1010,8 +1032,19 @@ impl TerminalView {
                 view.current_match,
             );
         } else {
-            self.renderer
-                .draw(ui, &self.term, content, self.size, view.highlighter);
+            let pattern = SearchPattern::new(
+                view.search_query,
+                view.case_sensitive,
+                view.use_regex,
+            );
+            self.renderer.draw(
+                ui,
+                &self.term,
+                content,
+                self.size,
+                view.highlighter,
+                pattern.as_ref(),
+            );
         }
         if view.timestamps {
             self.draw_gutter(
@@ -1022,6 +1055,7 @@ impl TerminalView {
                 self.history_view.is_some(),
             );
         }
+        self.draw_scrollbar(ui, rect, scrollbar_hit);
         input
     }
 
@@ -1321,6 +1355,82 @@ impl TerminalView {
         ))
     }
 
+    fn draw_scrollbar(&mut self, ui: &egui::Ui, rect: Rect, hit: Rect) {
+        let history = self.recorder.history();
+        let Some(last) = history.last_seq() else {
+            return;
+        };
+        let total = (last.saturating_sub(history.first_seq()) + 1) as f32;
+        let viewport = self.size.lines as f32;
+        if total <= viewport {
+            return;
+        }
+        let scrollable = total - viewport;
+        let offset = match self.history_view {
+            Some(view) => last.saturating_sub(view) as f32,
+            None => 0.0,
+        };
+        let track = Rect::from_min_max(
+            Pos2::new(rect.right() - 9.0, rect.top() + 2.0),
+            Pos2::new(rect.right() - 3.0, rect.bottom() - 2.0),
+        );
+        if track.height() <= 8.0 {
+            return;
+        }
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(track, 3.0, scrollbar_track());
+
+        let thumb_height = ((viewport / total) * track.height())
+            .max(SCROLLBAR_THUMB_MIN)
+            .min(track.height());
+        let fraction = (offset / scrollable).clamp(0.0, 1.0);
+        let top =
+            track.top() + (1.0 - fraction) * (track.height() - thumb_height);
+        let thumb = Rect::from_min_size(
+            Pos2::new(track.left(), top),
+            Vec2::new(track.width(), thumb_height),
+        );
+
+        let response = ui.interact(
+            hit,
+            ui.id().with(("term-scrollbar", self.last_id)),
+            Sense::click_and_drag(),
+        );
+        painter.rect_filled(thumb, 3.0, scrollbar_thumb(response.hovered()));
+
+        if response.dragged() || response.clicked() {
+            if let Some(pos) = response.interact_pointer_pos() {
+                let fraction =
+                    ((pos.y - track.top()) / track.height()).clamp(0.0, 1.0);
+                let target = ((1.0 - fraction) * scrollable).round() as i64;
+                let current = offset.round() as i64;
+                if target != current {
+                    self.scroll_history((target - current) as i32);
+                    ui.ctx().request_repaint();
+                }
+            }
+        }
+    }
+
+    /// 能让一屏填满的最早历史锚点；历史不足一屏时返回 None。
+    fn min_full_anchor(&self) -> Option<u64> {
+        let history = self.recorder.history();
+        let last = history.last_seq()?;
+        let columns = self.size.columns.max(1);
+        let mut rows = 0usize;
+        for seq in history.first_seq()..=last {
+            let Some(line) = history.get(seq) else {
+                continue;
+            };
+            let cells = line.cells_width as usize;
+            rows += cells.div_ceil(columns).max(1);
+            if rows >= self.size.lines {
+                return Some(seq);
+            }
+        }
+        None
+    }
+
     fn scroll_history(&mut self, steps: i32) {
         let Some(last) = self.recorder.history().last_seq() else {
             self.history_view = None;
@@ -1329,8 +1439,19 @@ impl TerminalView {
         let first = self.recorder.history().first_seq();
         let previous = self.history_view;
         if steps > 0 {
+            let Some(min_full) = self.min_full_anchor() else {
+                self.history_view = None;
+                return;
+            };
             let anchor = self.history_view.unwrap_or(last);
-            self.history_view = Some(anchor.saturating_sub(steps as u64).max(first));
+            let target = anchor
+                .saturating_sub(steps as u64)
+                .max(first)
+                .max(min_full);
+            if target >= anchor {
+                return;
+            }
+            self.history_view = Some(target);
         } else if steps < 0 {
             let Some(current) = self.history_view else {
                 return;
@@ -1532,12 +1653,11 @@ fn font_style(cell: &Cell) -> FontStyle {
     }
 }
 
-fn row_overrides(
+/// 把一行格子拼成文本，并记录每个字符的字节偏移、列号与列宽。
+fn row_text(
     cells: &Row<Cell>,
     columns: usize,
-    highlighter: &Highlighter,
-) -> Vec<Option<Span>> {
-    let mut out = vec![None; columns];
+) -> (String, Vec<(usize, usize, usize)>) {
     let mut text = String::new();
     let mut map: Vec<(usize, usize, usize)> = Vec::new();
     for column in 0..columns {
@@ -1563,6 +1683,53 @@ fn row_overrides(
             }
         }
     }
+    (text, map)
+}
+
+/// 在屏幕行上标出搜索命中，绘制在字形下方。
+fn paint_row_matches(
+    painter: &egui::Painter,
+    cells: &Row<Cell>,
+    columns: usize,
+    row_rect: Rect,
+    pattern: &SearchPattern,
+) {
+    let cell_width = row_rect.width() / columns as f32;
+    let (text, map) = row_text(cells, columns);
+    let trimmed = text.trim_end_matches(' ').len();
+    if trimmed == 0 {
+        return;
+    }
+    for (start, end) in pattern.ranges(&text[..trimmed]) {
+        let mut first = usize::MAX;
+        let mut last = 0usize;
+        for &(byte, column, width) in &map {
+            if byte >= start && byte < end {
+                first = first.min(column);
+                last = last.max(column + width);
+            }
+        }
+        if first >= last {
+            continue;
+        }
+        painter.rect_filled(
+            Rect::from_min_size(
+                Pos2::new(row_rect.left() + first as f32 * cell_width, row_rect.top()),
+                Vec2::new((last - first) as f32 * cell_width, row_rect.height()),
+            ),
+            2.0,
+            match_bg(),
+        );
+    }
+}
+
+fn row_overrides(
+    cells: &Row<Cell>,
+    columns: usize,
+    highlighter: &Highlighter,
+) -> Vec<Option<Span>> {
+    let mut out = vec![None; columns];
+    let (text, map) = row_text(cells, columns);
     let trimmed = text.trim_end_matches(' ').len();
     if trimmed == 0 {
         return out;
@@ -1686,5 +1853,26 @@ mod tests {
             selection.update(Point::new(Line(0), Column(4)), Side::Right);
         }
         assert_eq!(term.selection_to_string().as_deref(), Some("hello"));
+    }
+
+    #[test]
+    fn scroll_waits_until_history_fills_screen() {
+        let mut view = TerminalView::new(13.0, 100);
+        view.size = TermSize {
+            lines: 5,
+            columns: 20,
+        };
+        view.recorder.feed(b"one\r\n");
+        view.scroll_history(1);
+        assert!(view.history_view.is_none());
+        view.scroll_history(-1);
+        assert!(view.history_view.is_none());
+
+        for index in 0..10 {
+            let line = format!("line {index}\r\n");
+            view.recorder.feed(line.as_bytes());
+        }
+        view.scroll_history(1);
+        assert!(view.history_view.is_some());
     }
 }

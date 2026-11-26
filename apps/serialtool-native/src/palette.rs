@@ -74,6 +74,24 @@ pub fn cursor_color() -> Color32 {
     }
 }
 
+pub fn scrollbar_track() -> Color32 {
+    let color = fg();
+    let alpha = if theme::terminal_light() { 16 } else { 22 };
+    Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
+}
+
+pub fn scrollbar_thumb(hovered: bool) -> Color32 {
+    let color = fg();
+    let alpha = if theme::terminal_light() {
+        if hovered { 110 } else { 70 }
+    } else if hovered {
+        130
+    } else {
+        85
+    };
+    Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
+}
+
 pub fn ansi() -> &'static [Color32; 16] {
     if theme::terminal_light() {
         &LIGHT_ANSI

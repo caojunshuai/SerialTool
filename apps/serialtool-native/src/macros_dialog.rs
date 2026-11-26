@@ -3,6 +3,7 @@
 use eframe::egui::{self, RichText};
 use serial_core::Macro;
 
+use crate::dialogs::form_row;
 use crate::theme;
 
 pub struct MacroDialog {
@@ -67,38 +68,47 @@ impl MacroDialog {
         }
         let mut save_clicked = false;
         let mut cancel_clicked = false;
-        let modal = egui::Modal::new(egui::Id::new("macro-dialog")).show(
-            ctx,
-            |ui| {
-                ui.set_width(600.0);
+        let frame = egui::Frame::popup(&ctx.style())
+            .inner_margin(egui::Margin::symmetric(26, 22));
+        let modal = egui::Modal::new(egui::Id::new("macro-dialog"))
+            .frame(frame)
+            .show(ctx, |ui| {
+                ui.set_width(560.0);
+                ui.spacing_mut().item_spacing.y = 10.0;
                 ui.heading(if self.editing {
                     "编辑快捷命令"
                 } else {
                     "新建快捷命令"
                 });
-                ui.add_space(10.0);
-
-                ui.label(RichText::new("命令名称").size(11.0).color(theme::text_faint()));
-                let width = ui.available_width();
-                let response = ui.add_sized(
-                    [width, 26.0],
-                    egui::TextEdit::singleline(&mut self.form.name)
-                        .hint_text("例如：重启网络"),
+                ui.add_space(2.0);
+                ui.label(
+                    RichText::new("点击左侧卡片即可发送，支持 Ctrl+数字 快捷触发")
+                        .size(12.0)
+                        .color(theme::text_faint()),
                 );
-                if std::mem::take(&mut self.focus_name) {
-                    response.request_focus();
-                }
-                ui.add_space(8.0);
+                ui.add_space(16.0);
 
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("发送格式").size(11.0).color(theme::text_faint()));
+                form_row(ui, "命令名称", |ui| {
+                    let width = ui.available_width();
+                    let response = ui.add_sized(
+                        [width, 30.0],
+                        egui::TextEdit::singleline(&mut self.form.name)
+                            .vertical_align(egui::Align::Center)
+                            .hint_text("例如：重启网络"),
+                    );
+                    if std::mem::take(&mut self.focus_name) {
+                        response.request_focus();
+                    }
+                });
+
+                form_row(ui, "发送格式", |ui| {
                     egui::ComboBox::from_id_salt("macro-format")
                         .selected_text(if self.form.format == "hex" {
                             "HEX 字节"
                         } else {
                             "文本（UTF-8）"
                         })
-                        .width(160.0)
+                        .width(220.0)
                         .show_ui(ui, |ui| {
                             ui.selectable_value(
                                 &mut self.form.format,
@@ -111,11 +121,13 @@ impl MacroDialog {
                                 "HEX 字节",
                             );
                         });
+                });
+
+                form_row(ui, "结尾", |ui| {
                     ui.add_enabled_ui(self.form.format != "hex", |ui| {
-                        ui.label(RichText::new("结尾").size(11.0).color(theme::text_faint()));
                         egui::ComboBox::from_id_salt("macro-append")
                             .selected_text(append_text(&self.form.append))
-                            .width(120.0)
+                            .width(220.0)
                             .show_ui(ui, |ui| {
                                 for (value, label) in [
                                     ("none", "无"),
@@ -133,41 +145,34 @@ impl MacroDialog {
                     });
                 });
 
-                ui.add_space(8.0);
-                ui.label(
-                    RichText::new(if self.form.format == "hex" {
-                        "命令内容（支持 01 02 0A 或 01020A）"
-                    } else {
-                        "命令内容"
-                    })
-                    .size(11.0)
-                    .color(theme::text_faint()),
-                );
-                let width = ui.available_width();
-                ui.add_sized(
-                    [width, 110.0],
-                    egui::TextEdit::multiline(&mut self.form.payload)
-                        .font(egui::TextStyle::Monospace)
-                        .desired_rows(5)
-                        .hint_text(if self.form.format == "hex" {
-                            "01 03 00 00 00 0A C5 CD"
-                        } else {
-                            "uname -a"
-                        }),
-                );
+                let format = self.form.format.clone();
+                let payload = &mut self.form.payload;
+                let hint = if format == "hex" {
+                    "01 03 00 00 00 0A C5 CD"
+                } else {
+                    "uname -a"
+                };
+                crate::dialogs::form_block(ui, "命令内容", |ui| {
+                    let width = ui.available_width();
+                    ui.add_sized(
+                        [width, 140.0],
+                        egui::TextEdit::multiline(payload)
+                            .font(egui::TextStyle::Monospace)
+                            .desired_rows(5)
+                            .hint_text(hint),
+                    );
+                });
 
-                ui.add_space(8.0);
-                if ui
-                    .checkbox(&mut self.loop_enabled, "循环发送")
-                    .changed()
-                    && self.loop_enabled
-                    && self.form.loop_ms.is_none()
-                {
-                    self.form.loop_ms = Some(1000);
-                }
-                if self.loop_enabled {
-                    ui.horizontal(|ui| {
-                        ui.add_space(22.0);
+                form_row(ui, "循环", |ui| {
+                    if ui
+                        .checkbox(&mut self.loop_enabled, "循环发送")
+                        .changed()
+                        && self.loop_enabled
+                        && self.form.loop_ms.is_none()
+                    {
+                        self.form.loop_ms = Some(1000);
+                    }
+                    if self.loop_enabled {
                         let mut interval = self.form.loop_ms.unwrap_or(1000);
                         if ui
                             .add(
@@ -181,29 +186,49 @@ impl MacroDialog {
                         }
                         ui.label(
                             RichText::new("毫秒 / 次")
-                                .size(10.0)
+                                .size(11.5)
                                 .color(theme::text_faint()),
                         );
-                    });
-                }
+                    }
+                });
 
-                ui.add_space(12.0);
+                ui.add_space(14.0);
                 ui.separator();
+                ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui.button("取消").clicked() {
-                        cancel_clicked = true;
-                    }
-                    let save = egui::Button::new(
-                        RichText::new("保存").size(12.0).color(theme::accent_fg()),
-                    )
-                    .fill(theme::accent())
-                    .corner_radius(4.0);
-                    if ui
-                        .add_enabled(!self.form.payload.trim().is_empty(), save)
-                        .clicked()
-                    {
-                        save_clicked = true;
-                    }
+                    ui.with_layout(
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            let save = egui::Button::new(
+                                RichText::new("保存")
+                                    .size(13.0)
+                                    .color(theme::accent_fg()),
+                            )
+                            .fill(theme::accent())
+                            .corner_radius(8.0)
+                            .min_size(egui::vec2(88.0, 32.0));
+                            if ui
+                                .add_enabled(
+                                    !self.form.payload.trim().is_empty(),
+                                    save,
+                                )
+                                .clicked()
+                            {
+                                save_clicked = true;
+                            }
+                            if ui
+                                .add_sized(
+                                    [88.0, 32.0],
+                                    egui::Button::new(
+                                        RichText::new("取消").size(13.0),
+                                    ),
+                                )
+                                .clicked()
+                            {
+                                cancel_clicked = true;
+                            }
+                        },
+                    );
                 });
             },
         );

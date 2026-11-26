@@ -43,6 +43,11 @@ pub fn set_terminal_font(value: &str) {
     TERMINAL_FONT.store(if value == "system" { 1 } else { 0 }, Ordering::Relaxed);
 }
 
+/// 界面里中英数混排的小字号文本：中文、拉丁、数字同字体同基线。
+pub fn ui_mono() -> FontFamily {
+    FontFamily::Name("ui_mono".into())
+}
+
 pub fn set_mode(mode: Mode) {
     CURRENT.store(mode as u8, Ordering::Relaxed);
 }
@@ -183,6 +188,22 @@ pub fn line_soft() -> Color32 {
     }
 }
 
+pub fn card() -> Color32 {
+    if light_ui() {
+        Color32::from_rgba_unmultiplied(15, 23, 42, 7)
+    } else {
+        Color32::from_white_alpha(5)
+    }
+}
+
+pub fn card_hover() -> Color32 {
+    if light_ui() {
+        Color32::from_rgba_unmultiplied(15, 23, 42, 14)
+    } else {
+        Color32::from_white_alpha(11)
+    }
+}
+
 pub fn hover() -> Color32 {
     if light_ui() {
         Color32::from_rgba_unmultiplied(15, 23, 42, 13)
@@ -223,6 +244,22 @@ pub fn accent_stroke() -> Color32 {
     }
 }
 
+pub fn sky_tint() -> Color32 {
+    if light_ui() {
+        Color32::from_rgba_unmultiplied(1, 132, 188, 20)
+    } else {
+        Color32::from_rgba_premultiplied(0x0d, 0x1c, 0x24, 26)
+    }
+}
+
+pub fn sky_stroke() -> Color32 {
+    if light_ui() {
+        Color32::from_rgba_unmultiplied(1, 132, 188, 90)
+    } else {
+        Color32::from_rgba_premultiplied(0x3d, 0x56, 0x6b, 90)
+    }
+}
+
 pub fn red_tint() -> Color32 {
     if light_ui() {
         Color32::from_rgba_unmultiplied(208, 68, 63, 26)
@@ -256,8 +293,20 @@ pub fn apply(ctx: &egui::Context) {
     visuals.panel_fill = app();
     visuals.window_fill = elevated();
     visuals.window_stroke = Stroke::new(1.0_f32, line());
-    visuals.window_corner_radius = CornerRadius::same(8);
-    visuals.menu_corner_radius = CornerRadius::same(6);
+    visuals.window_corner_radius = CornerRadius::same(10);
+    visuals.menu_corner_radius = CornerRadius::same(8);
+    visuals.window_shadow = egui::epaint::Shadow {
+        offset: [0, 8],
+        blur: 28,
+        spread: 0,
+        color: Color32::from_black_alpha(if light { 48 } else { 110 }),
+    };
+    visuals.popup_shadow = egui::epaint::Shadow {
+        offset: [0, 4],
+        blur: 16,
+        spread: 0,
+        color: Color32::from_black_alpha(if light { 32 } else { 80 }),
+    };
     visuals.extreme_bg_color = if light {
         Color32::WHITE
     } else {
@@ -305,19 +354,20 @@ pub fn apply(ctx: &egui::Context) {
         &mut visuals.widgets.active,
         &mut visuals.widgets.open,
     ] {
-        widget.corner_radius = CornerRadius::same(4);
+        widget.corner_radius = CornerRadius::same(6);
     }
 
     style.visuals = visuals;
-    style.spacing.item_spacing = egui::vec2(8.0, 6.0);
-    style.spacing.button_padding = egui::vec2(8.0, 3.0);
-    style.spacing.interact_size.y = 22.0;
+    style.spacing.item_spacing = egui::vec2(10.0, 8.0);
+    style.spacing.button_padding = egui::vec2(12.0, 5.0);
+    style.spacing.interact_size.y = 28.0;
+    style.spacing.menu_margin = egui::Margin::same(8);
     style.text_styles = [
-        (TextStyle::Heading, FontId::new(14.0, FontFamily::Proportional)),
-        (TextStyle::Body, FontId::new(12.5, FontFamily::Proportional)),
-        (TextStyle::Button, FontId::new(12.0, FontFamily::Proportional)),
-        (TextStyle::Small, FontId::new(10.5, FontFamily::Proportional)),
-        (TextStyle::Monospace, FontId::monospace(12.0)),
+        (TextStyle::Heading, FontId::new(18.0, FontFamily::Proportional)),
+        (TextStyle::Body, FontId::new(14.0, FontFamily::Proportional)),
+        (TextStyle::Button, FontId::new(13.0, FontFamily::Proportional)),
+        (TextStyle::Small, FontId::new(11.5, FontFamily::Proportional)),
+        (TextStyle::Monospace, FontId::monospace(13.0)),
     ]
     .into();
     ctx.set_style(style);
@@ -358,6 +408,17 @@ pub fn install_fonts(ctx: &egui::Context) {
             .or_default()
             .push("cjk".to_owned());
     }
+    fonts.font_data.insert(
+        "maple_regular".to_owned(),
+        std::sync::Arc::new(FontData::from_static(MAPLE_REGULAR)),
+    );
+    let mut ui_mono = vec!["maple_regular".to_owned()];
+    if cjk_loaded {
+        ui_mono.push("cjk".to_owned());
+    }
+    fonts
+        .families
+        .insert(FontFamily::Name("ui_mono".into()), ui_mono);
     if TERMINAL_FONT.load(Ordering::Relaxed) == 0 {
         install_maple_terminal(&mut fonts);
     } else {
