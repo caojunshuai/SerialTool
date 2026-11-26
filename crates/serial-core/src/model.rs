@@ -89,7 +89,7 @@ fn default_true() -> bool {
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub max_lines: usize,
-    /// 配色主题：dark / light
+    /// 配色主题：dark / light / mixed
     pub theme: String,
     pub auto_copy: bool,
     /// 会话录制内容：text（默认）/ raw / both
@@ -98,7 +98,6 @@ pub struct Settings {
     pub record_timestamps: bool,
     /// 录制保存根目录；None / 空 = 启动目录下的 record/
     pub record_dir: Option<String>,
-    pub local_echo: bool,
     pub font_size: u32,
     pub font_family: String,
     /// 左侧栏宽度（px）
@@ -111,8 +110,7 @@ pub struct Settings {
     pub shortcut_search: String,
     /// 快捷键：聚焦发送框
     pub shortcut_focus_send: String,
-    pub last_profile_id: Option<String>,
-    /// None 表示使用前端内置默认规则
+    /// None 表示使用内置默认规则
     pub highlight_rules: Option<Vec<HighlightRule>>,
 }
 
@@ -125,7 +123,6 @@ impl Default for Settings {
             log_mode: "text".into(),
             record_timestamps: true,
             record_dir: None,
-            local_echo: false,
             font_size: 13,
             font_family: String::new(),
             sidebar_width: 290,
@@ -133,7 +130,6 @@ impl Default for Settings {
             enhance: true,
             shortcut_search: "Ctrl+F".into(),
             shortcut_focus_send: "Alt+S".into(),
-            last_profile_id: None,
             highlight_rules: None,
         }
     }

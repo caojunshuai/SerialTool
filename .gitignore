@@ -1,13 +1,8 @@
-node_modules/
-dist/
-src-tauri/target/
-src-tauri/gen/schemas/
 apps/*/target/
 crates/*/target/
 *.local
 .DS_Store
 Thumbs.db
 
-release/
 record/
 config/

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
-/// 旧版 Tauri 应用的配置目录名（%APPDATA% 下）
+/// 旧版应用的配置目录名（%APPDATA% 下）
 pub const LEGACY_APP_DIR: &str = "com.serialtool.desktop";
 
 #[derive(Clone, Debug)]
