@@ -84,12 +84,75 @@ impl SearchState {
         self.current = self.nearest(near);
     }
 
-    /// 新日志到达后重算结果，保持当前命中位置不动。
+    /// 新日志到达后只扫描新增行，保持当前命中位置不动。
+    ///
+    /// 回滚裁剪只影响最旧的行，所以把落在裁剪范围里的匹配丢掉即可，
+    /// 不需要重扫剩下的历史。
     pub fn refresh_keep(&mut self, history: &HistoryBuffer) {
-        self.recompute(history);
+        self.scan_growth(history);
         self.current = self
             .current
             .filter(|index| *index < self.matches.len());
+    }
+
+    /// 增量扫描：丢掉被裁剪的匹配，只解析上次扫描之后新增的行。
+    fn scan_growth(&mut self, history: &HistoryBuffer) {
+        let first = history.first_seq();
+        let dropped = self.matches.partition_point(|item| item.seq < first);
+        if dropped > 0 {
+            self.matches.drain(..dropped);
+            self.current = self
+                .current
+                .map(|index| index.saturating_sub(dropped));
+        }
+
+        let Some(last) = history.last_seq() else {
+            self.matches.clear();
+            self.current = None;
+            self.truncated = false;
+            self.scanned = None;
+            self.changed_at = Instant::now();
+            self.dirty = false;
+            return;
+        };
+
+        let from = match self.scanned {
+            // 没有新行（可能只是裁剪），匹配已经清理完
+            Some(scanned) if scanned == last => {
+                self.changed_at = Instant::now();
+                self.dirty = false;
+                return;
+            }
+            Some(scanned) if scanned < last => scanned.saturating_add(1).max(first),
+            // 序号回退/重置：现有匹配不可信，从头扫
+            _ => {
+                self.matches.clear();
+                self.current = None;
+                self.truncated = false;
+                first
+            }
+        };
+
+        let Some(pattern) =
+            SearchPattern::new(&self.query, self.case_sensitive, self.use_regex)
+        else {
+            self.matches.clear();
+            self.current = None;
+            self.truncated = false;
+            self.scanned = Some(last);
+            self.changed_at = Instant::now();
+            self.dirty = false;
+            return;
+        };
+
+        let mut matches = std::mem::take(&mut self.matches);
+        if scan_into(history, &pattern, from, last, &mut matches) {
+            self.truncated = true;
+        }
+        self.matches = matches;
+        self.scanned = Some(last);
+        self.changed_at = Instant::now();
+        self.dirty = false;
     }
 
     fn recompute(&mut self, history: &HistoryBuffer) {
@@ -106,9 +169,13 @@ impl SearchState {
         self.dirty = false;
     }
 
-    /// 历史里是否出现了上次扫描之后的新行（或已被清空）。
+    /// 历史里是否出现了上次扫描之后的新行，或最旧的匹配已被裁剪。
     pub fn out_of_date(&self, history: &HistoryBuffer) -> bool {
         self.scanned != history.last_seq()
+            || self
+                .matches
+                .first()
+                .is_some_and(|item| item.seq < history.first_seq())
     }
 
     /// 当前视图附近最近的一处；没有更旧的匹配时取最新一处。
@@ -220,26 +287,42 @@ pub fn find_matches(
     use_regex: bool,
 ) -> (Vec<SearchMatch>, bool) {
     let mut matches = Vec::new();
-    if history.is_empty() {
-        return (matches, false);
-    }
     let Some(pattern) = SearchPattern::new(query, case_sensitive, use_regex) else {
         return (matches, false);
     };
-    let first = history.first_seq();
-    let last = history.last_seq().unwrap_or(first);
-    for seq in first..=last {
+    let Some(last) = history.last_seq() else {
+        return (matches, false);
+    };
+    let truncated = scan_into(history, &pattern, history.first_seq(), last, &mut matches);
+    (matches, truncated)
+}
+
+/// 扫描 `[from, to]` 的匹配追加到 `matches`；达到上限时返回 true。
+fn scan_into(
+    history: &HistoryBuffer,
+    pattern: &SearchPattern,
+    from: u64,
+    to: u64,
+    matches: &mut Vec<SearchMatch>,
+) -> bool {
+    if from > to {
+        return false;
+    }
+    for seq in from..=to {
+        if matches.len() >= MAX_MATCHES {
+            return true;
+        }
         let Some(line) = history.get(seq) else {
             continue;
         };
         for (start, end) in pattern.ranges(&line.text) {
             if matches.len() >= MAX_MATCHES {
-                return (matches, true);
+                return true;
             }
             matches.push(SearchMatch { seq, start, end });
         }
     }
-    (matches, false)
+    false
 }
 
 fn line_ranges(text: &str, query: &[char], case_sensitive: bool) -> Vec<(usize, usize)> {
@@ -430,6 +513,67 @@ mod tests {
         assert_eq!(search.current_index(), Some(1));
         assert_eq!(search.matches.len(), 3);
         assert!(!search.out_of_date(&buffer));
+    }
+
+    #[test]
+    fn trims_matches_for_dropped_lines() {
+        let mut buffer = HistoryBuffer::new(10);
+        for _ in 0..3 {
+            buffer.push(HistoryLine {
+                text: "hit".into(),
+                spans: Box::new([]),
+                epoch_ms: 0,
+                cells_width: 3,
+            });
+        }
+        let mut search = SearchState::new();
+        search.query = "hit".into();
+        search.refresh(&buffer, 1);
+        assert_eq!(search.current_index(), Some(1));
+
+        buffer.set_capacity(2);
+        assert!(search.out_of_date(&buffer));
+        search.refresh_keep(&buffer);
+        assert_eq!(search.matches.len(), 2);
+        assert!(search.matches.iter().all(|item| item.seq >= 1));
+        assert_eq!(search.current_index(), Some(0));
+    }
+
+    #[test]
+    fn clearing_history_resets_matches() {
+        let mut buffer = history(&["hit", "hit"]);
+        let mut search = SearchState::new();
+        search.query = "hit".into();
+        search.refresh(&buffer, u64::MAX);
+        assert_eq!(search.matches.len(), 2);
+
+        buffer.clear();
+        assert!(search.out_of_date(&buffer));
+        search.refresh_keep(&buffer);
+        assert!(search.matches.is_empty());
+        assert_eq!(search.current_index(), None);
+        assert_eq!(search.scanned, None);
+    }
+
+    #[test]
+    fn incremental_scan_finds_new_lines_and_keeps_current() {
+        let mut buffer = history(&["hit", "miss"]);
+        let mut search = SearchState::new();
+        search.query = "hit".into();
+        search.refresh(&buffer, u64::MAX);
+        assert_eq!(search.matches.len(), 1);
+
+        buffer.push(HistoryLine {
+            text: "another hit".into(),
+            spans: Box::new([]),
+            epoch_ms: 0,
+            cells_width: 11,
+        });
+        assert!(search.out_of_date(&buffer));
+        search.refresh_keep(&buffer);
+        assert_eq!(search.matches.len(), 2);
+        assert_eq!(search.current_index(), Some(0));
+        assert_eq!(search.matches[1].seq, 2);
     }
 
     #[test]
