@@ -126,6 +126,15 @@ impl HistoryBuffer {
         seq
     }
 
+    /// 调整上限；超出时丢最旧的行，序号继续递增。
+    pub fn set_capacity(&mut self, cap: usize) {
+        self.cap = cap.max(1);
+        while self.lines.len() > self.cap {
+            self.lines.pop_front();
+            self.front_seq += 1;
+        }
+    }
+
     /// 只清空内容，序号继续递增
     pub fn clear(&mut self) {
         self.front_seq += self.lines.len() as u64;
@@ -161,6 +170,10 @@ impl HistoryRecorder {
 
     pub fn current_width(&self) -> u32 {
         self.state.width.min(u32::MAX as usize) as u32
+    }
+
+    pub fn set_capacity(&mut self, cap: usize) {
+        self.state.history.set_capacity(cap);
     }
 
     pub fn clear(&mut self) {

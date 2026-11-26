@@ -28,6 +28,11 @@ pub struct Highlighter {
     rules: Vec<Rule>,
 }
 
+/// 设置里实时校验正则；语法错误不算致命，保存后该条规则会被跳过。
+pub fn is_valid_pattern(pattern: &str) -> bool {
+    Regex::new(pattern).is_ok()
+}
+
 impl Highlighter {
     pub fn new(rules: &[HighlightRule]) -> Self {
         let mut compiled = Vec::new();

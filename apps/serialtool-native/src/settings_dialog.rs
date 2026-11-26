@@ -1,0 +1,638 @@
+//! 设置弹窗：外观、终端、快捷键、高亮规则、会话录制。
+
+use eframe::egui::{self, Color32, RichText, Stroke};
+use serial_core::{HighlightRule, Settings};
+
+use crate::highlight;
+use crate::shortcut::Shortcut;
+use crate::theme;
+
+const SECTIONS: [(Section, &str); 5] = [
+    (Section::Appearance, "外观"),
+    (Section::Terminal, "终端"),
+    (Section::Shortcuts, "快捷键"),
+    (Section::Highlight, "高亮规则"),
+    (Section::Recording, "会话录制"),
+];
+
+const DEFAULT_SEARCH_SHORTCUT: &str = "Ctrl+F";
+const DEFAULT_FOCUS_SEND_SHORTCUT: &str = "Alt+S";
+const MAX_LINES: usize = 1_000_000;
+const DEFAULT_MAX_LINES: usize = 200_000;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Section {
+    Appearance,
+    Terminal,
+    Shortcuts,
+    Highlight,
+    Recording,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ShortcutTarget {
+    Search,
+    FocusSend,
+}
+
+#[derive(Default)]
+pub struct Actions {
+    pub save: bool,
+    pub closed: bool,
+    pub font_size: bool,
+    pub history_capacity: bool,
+    pub auto_copy: bool,
+    pub highlight_rules: bool,
+}
+
+pub struct SettingsDialog {
+    pub open: bool,
+    section: Section,
+    rules: Vec<HighlightRule>,
+    capture: Option<ShortcutTarget>,
+    error: Option<String>,
+}
+
+impl SettingsDialog {
+    pub fn new() -> Self {
+        Self {
+            open: false,
+            section: Section::Appearance,
+            rules: Vec::new(),
+            capture: None,
+            error: None,
+        }
+    }
+
+    pub fn open(&mut self, settings: &Settings) {
+        self.rules = match settings.highlight_rules.as_deref() {
+            Some(rules) => rules.to_vec(),
+            None => highlight::default_rules(),
+        };
+        self.capture = None;
+        self.error = None;
+        self.open = true;
+    }
+
+    pub fn show(&mut self, ctx: &egui::Context, settings: &mut Settings) -> Actions {
+        let mut actions = Actions::default();
+        if !self.open {
+            return actions;
+        }
+        let was_capturing = self.capture.is_some();
+        let mut done = false;
+        let modal = egui::Modal::new(egui::Id::new("settings-dialog")).show(
+            ctx,
+            |ui| {
+                ui.set_width(820.0);
+                ui.horizontal(|ui| {
+                    ui.heading("设置");
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new("所有修改自动保存")
+                            .size(11.0)
+                            .color(theme::TEXT_FAINT),
+                    );
+                });
+                ui.add_space(10.0);
+
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(140.0);
+                        for (section, label) in SECTIONS {
+                            if ui
+                                .selectable_label(self.section == section, label)
+                                .clicked()
+                            {
+                                self.section = section;
+                            }
+                        }
+                    });
+                    ui.add_space(8.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt("settings-body")
+                        .max_height(400.0)
+                        .min_scrolled_height(380.0)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.vertical(|ui| {
+                                match self.section {
+                                    Section::Appearance => {
+                                        self.appearance(ui, settings, &mut actions);
+                                    }
+                                    Section::Terminal => {
+                                        self.terminal(ui, settings, &mut actions);
+                                    }
+                                    Section::Shortcuts => {
+                                        self.shortcuts(ui, settings, &mut actions);
+                                    }
+                                    Section::Highlight => {
+                                        self.highlight_rules(ui, settings, &mut actions);
+                                    }
+                                    Section::Recording => {
+                                        self.recording(ui, settings, &mut actions);
+                                    }
+                                }
+                            });
+                        });
+                });
+
+                ui.add_space(10.0);
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.with_layout(
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            let done_button = egui::Button::new(
+                                RichText::new("完成")
+                                    .size(12.0)
+                                    .color(theme::ACCENT_FG),
+                            )
+                            .fill(theme::ACCENT)
+                            .corner_radius(4.0)
+                            .min_size(egui::vec2(72.0, 26.0));
+                            if ui.add(done_button).clicked() {
+                                done = true;
+                            }
+                        },
+                    );
+                });
+            },
+        );
+
+        if was_capturing {
+            self.handle_capture(ctx, settings, &mut actions);
+            if modal.backdrop_response.clicked() {
+                done = true;
+            }
+        } else if modal.should_close() {
+            done = true;
+        }
+        if done {
+            self.open = false;
+            self.capture = None;
+            actions.closed = true;
+            actions.save = true;
+        }
+        actions
+    }
+
+    fn appearance(
+        &mut self,
+        ui: &mut egui::Ui,
+        settings: &mut Settings,
+        actions: &mut Actions,
+    ) {
+        section_title(ui, "外观");
+        ui.horizontal(|ui| {
+            ui.label("日志字号");
+            let mut size = settings.font_size;
+            if ui
+                .add(egui::DragValue::new(&mut size).range(10..=24).speed(0.2))
+                .changed()
+            {
+                settings.font_size = size;
+                actions.font_size = true;
+                actions.save = true;
+            }
+            ui.label(RichText::new("px").size(10.0).color(theme::TEXT_FAINT));
+        });
+        ui.add_space(4.0);
+        if ui.checkbox(&mut settings.timestamps, "左侧时间戳列").changed() {
+            actions.save = true;
+        }
+    }
+
+    fn terminal(
+        &mut self,
+        ui: &mut egui::Ui,
+        settings: &mut Settings,
+        actions: &mut Actions,
+    ) {
+        section_title(ui, "终端");
+        ui.horizontal(|ui| {
+            ui.label("回滚行数");
+            let mut lines = settings.max_lines;
+            if ui
+                .add(
+                    egui::DragValue::new(&mut lines)
+                        .range(1_000..=MAX_LINES)
+                        .speed(1_000.0),
+                )
+                .changed()
+            {
+                settings.max_lines = lines;
+                actions.history_capacity = true;
+                actions.save = true;
+            }
+        });
+        ui.label(
+            RichText::new(format!(
+                "上限 {} 行，默认 {} 行；调小立即裁剪最旧行",
+                format_count(MAX_LINES),
+                format_count(DEFAULT_MAX_LINES)
+            ))
+            .size(10.0)
+            .color(theme::TEXT_FAINT),
+        );
+        ui.add_space(8.0);
+        if ui.checkbox(&mut settings.auto_copy, "选中自动复制").changed() {
+            actions.auto_copy = true;
+            actions.save = true;
+        }
+    }
+
+    fn shortcuts(
+        &mut self,
+        ui: &mut egui::Ui,
+        settings: &mut Settings,
+        actions: &mut Actions,
+    ) {
+        section_title(ui, "快捷键");
+        ui.label(
+            RichText::new("点击输入框后直接按下组合键，Esc 取消")
+                .size(10.0)
+                .color(theme::TEXT_FAINT),
+        );
+        ui.add_space(6.0);
+        self.shortcut_row(
+            ui,
+            "打开搜索",
+            DEFAULT_SEARCH_SHORTCUT,
+            ShortcutTarget::Search,
+            settings,
+            actions,
+        );
+        self.shortcut_row(
+            ui,
+            "聚焦发送框",
+            DEFAULT_FOCUS_SEND_SHORTCUT,
+            ShortcutTarget::FocusSend,
+            settings,
+            actions,
+        );
+        if let Some(error) = &self.error {
+            ui.add_space(4.0);
+            ui.label(RichText::new(error).size(11.0).color(theme::RED));
+        }
+    }
+
+    fn shortcut_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        label: &str,
+        default: &str,
+        target: ShortcutTarget,
+        settings: &mut Settings,
+        actions: &mut Actions,
+    ) {
+        let capturing = self.capture == Some(target);
+        let value = match target {
+            ShortcutTarget::Search => settings.shortcut_search.clone(),
+            ShortcutTarget::FocusSend => settings.shortcut_focus_send.clone(),
+        };
+        ui.horizontal(|ui| {
+            ui.label(label);
+            let text = RichText::new(if capturing {
+                "按下快捷键…".to_string()
+            } else {
+                value.clone()
+            })
+            .monospace()
+            .size(11.0)
+            .color(if capturing {
+                theme::ACCENT
+            } else {
+                theme::TEXT
+            });
+            if ui
+                .add_sized([180.0, 24.0], egui::Button::new(text))
+                .clicked()
+            {
+                self.capture = Some(target);
+                self.error = None;
+            }
+            if value != default && ui.button("恢复默认").clicked() {
+                match target {
+                    ShortcutTarget::Search => {
+                        settings.shortcut_search = default.to_string();
+                    }
+                    ShortcutTarget::FocusSend => {
+                        settings.shortcut_focus_send = default.to_string();
+                    }
+                }
+                actions.save = true;
+            }
+        });
+    }
+
+    fn handle_capture(
+        &mut self,
+        ctx: &egui::Context,
+        settings: &mut Settings,
+        actions: &mut Actions,
+    ) {
+        let Some(target) = self.capture else {
+            return;
+        };
+        let mut captured: Option<Option<String>> = None;
+        ctx.input(|input| {
+            for event in &input.events {
+                if let egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } = event
+                {
+                    if *key == egui::Key::Escape {
+                        captured = Some(None);
+                        break;
+                    }
+                    if let Some(shortcut) = Shortcut::from_event(*key, *modifiers) {
+                        captured = Some(Some(shortcut.label()));
+                        break;
+                    }
+                }
+            }
+        });
+        let Some(value) = captured else {
+            return;
+        };
+        self.capture = None;
+        let Some(label) = value else {
+            self.error = None;
+            return;
+        };
+        let other = match target {
+            ShortcutTarget::Search => settings.shortcut_focus_send.clone(),
+            ShortcutTarget::FocusSend => settings.shortcut_search.clone(),
+        };
+        if label == other {
+            self.error = Some("与另一个快捷键重复".into());
+            return;
+        }
+        match target {
+            ShortcutTarget::Search => settings.shortcut_search = label,
+            ShortcutTarget::FocusSend => settings.shortcut_focus_send = label,
+        }
+        self.error = None;
+        actions.save = true;
+    }
+
+    fn highlight_rules(
+        &mut self,
+        ui: &mut egui::Ui,
+        settings: &mut Settings,
+        actions: &mut Actions,
+    ) {
+        section_title(ui, "高亮规则");
+        let mut changed = false;
+        ui.horizontal(|ui| {
+            if ui
+                .checkbox(&mut settings.enhance, "启用规则高亮")
+                .changed()
+            {
+                actions.save = true;
+            }
+            ui.with_layout(
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| {
+                    if ui.button("新增").clicked() {
+                        self.rules.push(new_rule(self.rules.len()));
+                        changed = true;
+                    }
+                    if ui.button("恢复默认").clicked() {
+                        self.rules = highlight::default_rules();
+                        changed = true;
+                    }
+                },
+            );
+        });
+        ui.label(
+            RichText::new("按列表顺序优先匹配，命中后跳过重叠的后续规则")
+                .size(10.0)
+                .color(theme::TEXT_FAINT),
+        );
+        ui.add_space(6.0);
+
+        if self.rules.is_empty() {
+            ui.label(
+                RichText::new("还没有高亮规则")
+                    .size(11.0)
+                    .color(theme::TEXT_FAINT),
+            );
+        }
+        let mut remove = None;
+        let count = self.rules.len();
+        for (index, rule) in self.rules.iter_mut().enumerate() {
+            egui::Frame::new()
+                .fill(Color32::from_white_alpha(6))
+                .stroke(Stroke::new(1.0_f32, theme::LINE_SOFT))
+                .corner_radius(6.0)
+                .inner_margin(egui::Margin::symmetric(8, 6))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        if ui
+                            .checkbox(&mut rule.enabled, "")
+                            .on_hover_text("启用")
+                            .changed()
+                        {
+                            changed = true;
+                        }
+                        let mut color = color_from_hex(&rule.color);
+                        if ui
+                            .color_edit_button_srgba(&mut color)
+                            .on_hover_text("颜色")
+                            .changed()
+                        {
+                            rule.color = color_to_hex(color);
+                            changed = true;
+                        }
+                        if ui
+                            .add_sized(
+                                [130.0, 22.0],
+                                egui::TextEdit::singleline(&mut rule.name)
+                                    .font(egui::TextStyle::Monospace),
+                            )
+                            .changed()
+                        {
+                            changed = true;
+                        }
+                        if ui.checkbox(&mut rule.bold, "加粗").changed() {
+                            changed = true;
+                        }
+                        ui.with_layout(
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                if ui.button("删除").clicked() {
+                                    remove = Some(index);
+                                }
+                                ui.label(
+                                    RichText::new(format!("#{}", index + 1))
+                                        .size(10.0)
+                                        .monospace()
+                                        .color(theme::TEXT_FAINT),
+                                );
+                            },
+                        );
+                    });
+                    let width = ui.available_width();
+                    let response = ui.add_sized(
+                        [width, 22.0],
+                        egui::TextEdit::singleline(&mut rule.pattern)
+                            .font(egui::TextStyle::Monospace)
+                            .hint_text("正则表达式"),
+                    );
+                    if response.changed() {
+                        changed = true;
+                    }
+                    if !highlight::is_valid_pattern(&rule.pattern) {
+                        ui.label(
+                            RichText::new("正则语法错误，保存后该条会被跳过")
+                                .size(10.0)
+                                .color(theme::RED),
+                        );
+                    }
+                });
+        }
+        if let Some(index) = remove {
+            if index < count {
+                self.rules.remove(index);
+                changed = true;
+            }
+        }
+        if changed {
+            settings.highlight_rules = Some(self.rules.clone());
+            actions.highlight_rules = true;
+            actions.save = true;
+        }
+    }
+
+    fn recording(
+        &mut self,
+        ui: &mut egui::Ui,
+        settings: &mut Settings,
+        actions: &mut Actions,
+    ) {
+        section_title(ui, "会话录制");
+        ui.label(
+            RichText::new("保存位置（按端口建子目录；留空为启动目录下的 record/）")
+                .size(10.0)
+                .color(theme::TEXT_FAINT),
+        );
+        let mut dir = settings.record_dir.clone().unwrap_or_default();
+        ui.horizontal(|ui| {
+            let width = (ui.available_width() - 96.0).max(160.0);
+            if ui
+                .add_sized(
+                    [width, 24.0],
+                    egui::TextEdit::singleline(&mut dir)
+                        .font(egui::TextStyle::Monospace)
+                        .hint_text("<启动目录>\\record"),
+                )
+                .changed()
+            {
+                settings.record_dir = if dir.trim().is_empty() {
+                    None
+                } else {
+                    Some(dir.clone())
+                };
+                actions.save = true;
+            }
+            if ui.button("恢复默认").clicked() {
+                settings.record_dir = None;
+                actions.save = true;
+            }
+        });
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.label("录制内容");
+            egui::ComboBox::from_id_salt("settings-log-mode")
+                .selected_text(log_mode_text(&settings.log_mode))
+                .width(220.0)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(
+                        &mut settings.log_mode,
+                        "text".to_string(),
+                        "文本日志（.log）",
+                    );
+                    ui.selectable_value(
+                        &mut settings.log_mode,
+                        "raw".to_string(),
+                        "原始字节（.bin）",
+                    );
+                    ui.selectable_value(
+                        &mut settings.log_mode,
+                        "both".to_string(),
+                        "文本 + 原始字节",
+                    );
+                });
+        });
+        ui.add_space(4.0);
+        if ui
+            .checkbox(&mut settings.record_timestamps, "文本日志保存时间戳")
+            .changed()
+        {
+            actions.save = true;
+        }
+    }
+}
+
+fn section_title(ui: &mut egui::Ui, title: &str) {
+    ui.label(RichText::new(title).size(12.0).color(theme::TEXT));
+    ui.add_space(6.0);
+}
+
+fn new_rule(index: usize) -> HighlightRule {
+    HighlightRule {
+        id: format!("rule-{}-{}", serial_core::now_ms(), index),
+        name: "新规则".into(),
+        pattern: r"\bREPLACE_ME\b".into(),
+        color: "#f472b6".into(),
+        bold: false,
+        enabled: true,
+        custom: true,
+    }
+}
+
+fn log_mode_text(value: &str) -> &'static str {
+    match value {
+        "raw" => "原始字节（.bin）",
+        "both" => "文本 + 原始字节",
+        _ => "文本日志（.log）",
+    }
+}
+
+fn color_from_hex(value: &str) -> Color32 {
+    let hex = value.trim().trim_start_matches('#');
+    if hex.len() != 6 {
+        return theme::TEXT_FAINT;
+    }
+    let Ok(value) = u32::from_str_radix(hex, 16) else {
+        return theme::TEXT_FAINT;
+    };
+    Color32::from_rgb(
+        (value >> 16) as u8,
+        (value >> 8) as u8,
+        value as u8,
+    )
+}
+
+fn color_to_hex(color: Color32) -> String {
+    format!("#{:02x}{:02x}{:02x}", color.r(), color.g(), color.b())
+}
+
+fn format_count(value: usize) -> String {
+    let text = value.to_string();
+    let mut out = String::new();
+    for (index, ch) in text.chars().enumerate() {
+        if index > 0 && (text.len() - index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}

@@ -726,6 +726,7 @@ pub struct TerminalView {
     last_rect: Rect,
     content_rect: Rect,
     last_id: egui::Id,
+    focus_pending: bool,
     auto_copy: bool,
 }
 
@@ -757,12 +758,42 @@ impl TerminalView {
             last_rect: Rect::NOTHING,
             content_rect: Rect::NOTHING,
             last_id: egui::Id::NULL,
+            focus_pending: false,
             auto_copy: true,
         }
     }
 
     pub fn set_auto_copy(&mut self, auto_copy: bool) {
         self.auto_copy = auto_copy;
+    }
+
+    pub fn set_font_size(&mut self, font_size: f32) {
+        if (self.font_size - font_size).abs() < 0.01 {
+            return;
+        }
+        self.font_size = font_size;
+        self.renderer = Renderer::new();
+        self.history_galleys.clear();
+        self.history_rows.clear();
+        self.history_selection = None;
+        self.grid_selecting = false;
+        self.history_selecting = false;
+        self.term.selection = None;
+    }
+
+    pub fn set_history_capacity(&mut self, capacity: usize) {
+        self.recorder.set_capacity(capacity);
+        let history = self.recorder.history();
+        match (self.history_view, history.last_seq()) {
+            (Some(seq), Some(last)) => {
+                self.history_view =
+                    Some(seq.clamp(history.first_seq(), last));
+            }
+            (Some(_), None) => {
+                self.history_view = None;
+            }
+            (None, _) => {}
+        }
     }
 
     pub fn clear_galley_cache(&mut self) {
@@ -773,10 +804,6 @@ impl TerminalView {
         self.processor.advance(&mut self.term, bytes);
         self.recorder.feed(bytes);
         ctx.request_repaint();
-    }
-
-    pub fn is_scrolled(&self) -> bool {
-        self.history_view.is_some()
     }
 
     pub fn history_len(&self) -> usize {
@@ -803,8 +830,9 @@ impl TerminalView {
         self.term.selection = None;
     }
 
-    pub fn request_focus(&self, ctx: &egui::Context) {
-        ctx.memory_mut(|memory| memory.request_focus(self.last_id));
+    /// 下一帧绘制时把焦点交给终端；新标签的控件 id 尚未生成时也能生效。
+    pub fn request_focus(&mut self) {
+        self.focus_pending = true;
     }
 
     pub fn clear(&mut self, ctx: &egui::Context) {
@@ -825,6 +853,22 @@ impl TerminalView {
         let (rect, response) = ui.allocate_exact_size(available, Sense::click_and_drag());
         self.last_rect = rect;
         self.last_id = response.id;
+        if std::mem::take(&mut self.focus_pending) {
+            response.request_focus();
+        }
+        if response.has_focus() {
+            ui.memory_mut(|memory| {
+                memory.set_focus_lock_filter(
+                    self.last_id,
+                    egui::EventFilter {
+                        tab: true,
+                        horizontal_arrows: true,
+                        vertical_arrows: true,
+                        escape: true,
+                    },
+                );
+            });
+        }
 
         self.renderer.ensure_metrics(ui.ctx(), self.font_size);
         let (cell_width, row_height, gutter) = {
@@ -1278,9 +1322,6 @@ impl TerminalView {
                         {
                             let page = self.size.lines as i32;
                             scroll_steps += if *key == Key::PageUp { page } else { -page };
-                            continue;
-                        }
-                        if modifiers.ctrl && *key == Key::F {
                             continue;
                         }
                         collect_key(*key, *modifiers, app_cursor, &mut out);
