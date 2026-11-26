@@ -43,6 +43,8 @@ pub struct Actions {
     pub history_capacity: bool,
     pub auto_copy: bool,
     pub highlight_rules: bool,
+    pub theme: bool,
+    pub font_family: bool,
 }
 
 pub struct SettingsDialog {
@@ -91,7 +93,7 @@ impl SettingsDialog {
                     ui.label(
                         RichText::new("所有修改自动保存")
                             .size(11.0)
-                            .color(theme::TEXT_FAINT),
+                            .color(theme::text_faint()),
                     );
                 });
                 ui.add_space(10.0);
@@ -147,9 +149,9 @@ impl SettingsDialog {
                             let done_button = egui::Button::new(
                                 RichText::new("完成")
                                     .size(12.0)
-                                    .color(theme::ACCENT_FG),
+                                    .color(theme::accent_fg()),
                             )
-                            .fill(theme::ACCENT)
+                            .fill(theme::accent())
                             .corner_radius(4.0)
                             .min_size(egui::vec2(72.0, 26.0));
                             if ui.add(done_button).clicked() {
@@ -186,6 +188,32 @@ impl SettingsDialog {
     ) {
         section_title(ui, "外观");
         ui.horizontal(|ui| {
+            ui.label("主题");
+            egui::ComboBox::from_id_salt("settings-theme")
+                .selected_text(theme_text(&settings.theme))
+                .width(180.0)
+                .show_ui(ui, |ui| {
+                    for (value, label) in [
+                        ("dark", "深色"),
+                        ("light", "浅色"),
+                        ("mixed", "浅色 + 深色终端"),
+                    ] {
+                        if ui
+                            .selectable_value(
+                                &mut settings.theme,
+                                value.to_string(),
+                                label,
+                            )
+                            .changed()
+                        {
+                            actions.theme = true;
+                            actions.save = true;
+                        }
+                    }
+                });
+        });
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
             ui.label("日志字号");
             let mut size = settings.font_size;
             if ui
@@ -196,7 +224,32 @@ impl SettingsDialog {
                 actions.font_size = true;
                 actions.save = true;
             }
-            ui.label(RichText::new("px").size(10.0).color(theme::TEXT_FAINT));
+            ui.label(RichText::new("px").size(10.0).color(theme::text_faint()));
+        });
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.label("终端字体");
+            egui::ComboBox::from_id_salt("settings-font-family")
+                .selected_text(font_family_text(&settings.font_family))
+                .width(240.0)
+                .show_ui(ui, |ui| {
+                    for (value, label) in [
+                        ("maple", "Maple Mono Normal NF CN（内置）"),
+                        ("system", "系统等宽（Consolas + 微软雅黑）"),
+                    ] {
+                        if ui
+                            .selectable_value(
+                                &mut settings.font_family,
+                                value.to_string(),
+                                label,
+                            )
+                            .changed()
+                        {
+                            actions.font_family = true;
+                            actions.save = true;
+                        }
+                    }
+                });
         });
         ui.add_space(4.0);
         if ui.checkbox(&mut settings.timestamps, "左侧时间戳列").changed() {
@@ -234,7 +287,7 @@ impl SettingsDialog {
                 format_count(DEFAULT_MAX_LINES)
             ))
             .size(10.0)
-            .color(theme::TEXT_FAINT),
+            .color(theme::text_faint()),
         );
         ui.add_space(8.0);
         if ui.checkbox(&mut settings.auto_copy, "选中自动复制").changed() {
@@ -253,7 +306,7 @@ impl SettingsDialog {
         ui.label(
             RichText::new("点击输入框后直接按下组合键，Esc 取消")
                 .size(10.0)
-                .color(theme::TEXT_FAINT),
+                .color(theme::text_faint()),
         );
         ui.add_space(6.0);
         self.shortcut_row(
@@ -274,7 +327,7 @@ impl SettingsDialog {
         );
         if let Some(error) = &self.error {
             ui.add_space(4.0);
-            ui.label(RichText::new(error).size(11.0).color(theme::RED));
+            ui.label(RichText::new(error).size(11.0).color(theme::red()));
         }
     }
 
@@ -302,9 +355,9 @@ impl SettingsDialog {
             .monospace()
             .size(11.0)
             .color(if capturing {
-                theme::ACCENT
+                theme::accent()
             } else {
-                theme::TEXT
+                theme::text()
             });
             if ui
                 .add_sized([180.0, 24.0], egui::Button::new(text))
@@ -413,7 +466,7 @@ impl SettingsDialog {
         ui.label(
             RichText::new("按列表顺序优先匹配，命中后跳过重叠的后续规则")
                 .size(10.0)
-                .color(theme::TEXT_FAINT),
+                .color(theme::text_faint()),
         );
         ui.add_space(6.0);
 
@@ -421,7 +474,7 @@ impl SettingsDialog {
             ui.label(
                 RichText::new("还没有高亮规则")
                     .size(11.0)
-                    .color(theme::TEXT_FAINT),
+                    .color(theme::text_faint()),
             );
         }
         let mut remove = None;
@@ -429,7 +482,7 @@ impl SettingsDialog {
         for (index, rule) in self.rules.iter_mut().enumerate() {
             egui::Frame::new()
                 .fill(Color32::from_white_alpha(6))
-                .stroke(Stroke::new(1.0_f32, theme::LINE_SOFT))
+                .stroke(Stroke::new(1.0_f32, theme::line_soft()))
                 .corner_radius(6.0)
                 .inner_margin(egui::Margin::symmetric(8, 6))
                 .show(ui, |ui| {
@@ -474,7 +527,7 @@ impl SettingsDialog {
                                     RichText::new(format!("#{}", index + 1))
                                         .size(10.0)
                                         .monospace()
-                                        .color(theme::TEXT_FAINT),
+                                        .color(theme::text_faint()),
                                 );
                             },
                         );
@@ -493,7 +546,7 @@ impl SettingsDialog {
                         ui.label(
                             RichText::new("正则语法错误，保存后该条会被跳过")
                                 .size(10.0)
-                                .color(theme::RED),
+                                .color(theme::red()),
                         );
                     }
                 });
@@ -521,7 +574,7 @@ impl SettingsDialog {
         ui.label(
             RichText::new("保存位置（按端口建子目录；留空为启动目录下的 record/）")
                 .size(10.0)
-                .color(theme::TEXT_FAINT),
+                .color(theme::text_faint()),
         );
         let mut dir = settings.record_dir.clone().unwrap_or_default();
         ui.horizontal(|ui| {
@@ -582,7 +635,7 @@ impl SettingsDialog {
 }
 
 fn section_title(ui: &mut egui::Ui, title: &str) {
-    ui.label(RichText::new(title).size(12.0).color(theme::TEXT));
+    ui.label(RichText::new(title).size(12.0).color(theme::text()));
     ui.add_space(6.0);
 }
 
@@ -598,6 +651,22 @@ fn new_rule(index: usize) -> HighlightRule {
     }
 }
 
+fn font_family_text(value: &str) -> &'static str {
+    if value == "system" {
+        "系统等宽（Consolas + 微软雅黑）"
+    } else {
+        "Maple Mono Normal NF CN（内置）"
+    }
+}
+
+fn theme_text(value: &str) -> &'static str {
+    match value {
+        "light" => "浅色",
+        "mixed" => "浅色 + 深色终端",
+        _ => "深色",
+    }
+}
+
 fn log_mode_text(value: &str) -> &'static str {
     match value {
         "raw" => "原始字节（.bin）",
@@ -609,10 +678,10 @@ fn log_mode_text(value: &str) -> &'static str {
 fn color_from_hex(value: &str) -> Color32 {
     let hex = value.trim().trim_start_matches('#');
     if hex.len() != 6 {
-        return theme::TEXT_FAINT;
+        return theme::text_faint();
     }
     let Ok(value) = u32::from_str_radix(hex, 16) else {
-        return theme::TEXT_FAINT;
+        return theme::text_faint();
     };
     Color32::from_rgb(
         (value >> 16) as u8,

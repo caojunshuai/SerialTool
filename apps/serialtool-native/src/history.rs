@@ -9,7 +9,7 @@ use eframe::egui::Color32;
 use serial_core::now_ms;
 use unicode_width::UnicodeWidthChar;
 
-use crate::palette::{indexed_color, TERM_BG, TERM_FG};
+use crate::palette::{bg, fg, indexed_color};
 
 /// 单行超过该字节数时强制收行，避免无换行数据无限增长
 const MAX_LINE_BYTES: usize = 8 * 1024;
@@ -18,6 +18,9 @@ const MAX_LINE_BYTES: usize = 8 * 1024;
 pub struct Style {
     pub fg: Color32,
     pub bg: Color32,
+    /// 未显式指定前景/背景时跟随当前配色，切换主题后旧行也能正确显示
+    pub fg_default: bool,
+    pub bg_default: bool,
     pub bold: bool,
     pub italic: bool,
     pub underline: bool,
@@ -29,8 +32,10 @@ pub struct Style {
 impl Default for Style {
     fn default() -> Self {
         Self {
-            fg: TERM_FG,
-            bg: TERM_BG,
+            fg: fg(),
+            bg: bg(),
+            fg_default: true,
+            bg_default: true,
             bold: false,
             italic: false,
             underline: false,
@@ -43,8 +48,8 @@ impl Default for Style {
 
 impl Style {
     pub fn resolved(&self) -> (Color32, Color32) {
-        let mut foreground = self.fg;
-        let mut background = self.bg;
+        let mut foreground = if self.fg_default { fg() } else { self.fg };
+        let mut background = if self.bg_default { bg() } else { self.bg };
         if self.inverse {
             std::mem::swap(&mut foreground, &mut background);
         }
@@ -322,20 +327,35 @@ impl RecorderState {
                 24 => self.style.underline = false,
                 27 => self.style.inverse = false,
                 29 => self.style.strike = false,
-                30..=37 => self.style.fg = indexed_color((values[i] - 30) as u8),
-                39 => self.style.fg = TERM_FG,
-                40..=47 => self.style.bg = indexed_color((values[i] - 40) as u8),
-                49 => self.style.bg = TERM_BG,
+                30..=37 => {
+                    self.style.fg = indexed_color((values[i] - 30) as u8);
+                    self.style.fg_default = false;
+                }
+                39 => {
+                    self.style.fg = fg();
+                    self.style.fg_default = true;
+                }
+                40..=47 => {
+                    self.style.bg = indexed_color((values[i] - 40) as u8);
+                    self.style.bg_default = false;
+                }
+                49 => {
+                    self.style.bg = bg();
+                    self.style.bg_default = true;
+                }
                 90..=97 => {
                     self.style.fg = indexed_color((values[i] - 90 + 8) as u8);
+                    self.style.fg_default = false;
                 }
                 100..=107 => {
                     self.style.bg = indexed_color((values[i] - 100 + 8) as u8);
+                    self.style.bg_default = false;
                 }
                 38 => {
                     let (color, extra) = extended_color(values, i);
                     if let Some(color) = color {
                         self.style.fg = color;
+                        self.style.fg_default = false;
                     }
                     i += extra;
                 }
@@ -343,6 +363,7 @@ impl RecorderState {
                     let (color, extra) = extended_color(values, i);
                     if let Some(color) = color {
                         self.style.bg = color;
+                        self.style.bg_default = false;
                     }
                     i += extra;
                 }
@@ -452,7 +473,7 @@ fn extended_color(values: &[u16], start: usize) -> (Option<Color32>, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::palette::ANSI;
+    use crate::palette::ansi;
 
     fn recorder() -> HistoryRecorder {
         HistoryRecorder::new(100)
@@ -473,10 +494,10 @@ mod tests {
         assert_eq!(line.spans.len(), 2);
         assert_eq!(line.spans[0].start, 0);
         assert_eq!(line.spans[0].end, 5);
-        assert_eq!(line.spans[0].style.fg, ANSI[1]);
+        assert_eq!(line.spans[0].style.fg, ansi()[1]);
         assert_eq!(line.spans[1].start, 5);
         assert_eq!(line.spans[1].end, 8);
-        assert_eq!(line.spans[1].style.fg, TERM_FG);
+        assert_eq!(line.spans[1].style.fg, fg());
     }
 
     #[test]

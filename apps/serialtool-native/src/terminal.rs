@@ -20,19 +20,47 @@ use eframe::egui::{
 
 use crate::highlight::{Highlighter, Span};
 use crate::history::{HistoryBuffer, HistoryLine, HistoryRecorder, Style};
-use crate::palette::{ansi_color, CURSOR_COLOR, TERM_BG, TERM_FG};
+use crate::palette::{ansi_color, bg, cursor_color, fg};
 use crate::search::SearchMatch;
 use crate::selection::{HistorySelection, TextPos};
 use crate::stamp;
+use crate::theme;
 
 /// VT 网格只保留可见屏附近的少量回滚，其余交给历史记录
 const GRID_HISTORY: usize = 2_000;
 const HISTORY_GALLEY_CACHE: usize = 2_000;
 
-const STAMP_COLOR: Color32 = Color32::from_rgb(0x8b, 0x9d, 0xb4);
-const SELECTION_BG: Color32 = Color32::from_rgba_premultiplied(0x1c, 0x38, 0x55, 0x50);
-const MATCH_BG: Color32 = Color32::from_rgba_premultiplied(0x48, 0x3c, 0x27, 0x50);
-const CURRENT_MATCH_BG: Color32 = Color32::from_rgba_premultiplied(0x76, 0x57, 0x3a, 0x90);
+fn stamp_color() -> Color32 {
+    if theme::terminal_light() {
+        Color32::from_rgb(0x6b, 0x72, 0x80)
+    } else {
+        Color32::from_rgb(0x8b, 0x9d, 0xb4)
+    }
+}
+
+fn selection_bg() -> Color32 {
+    if theme::terminal_light() {
+        Color32::from_rgba_unmultiplied(1, 132, 188, 56)
+    } else {
+        Color32::from_rgba_premultiplied(0x1c, 0x38, 0x55, 0x50)
+    }
+}
+
+fn match_bg() -> Color32 {
+    if theme::terminal_light() {
+        Color32::from_rgb(0xff, 0xe9, 0xa8)
+    } else {
+        Color32::from_rgba_premultiplied(0x48, 0x3c, 0x27, 0x50)
+    }
+}
+
+fn current_match_bg() -> Color32 {
+    if theme::terminal_light() {
+        Color32::from_rgb(0xf6, 0xc9, 0x45)
+    } else {
+        Color32::from_rgba_premultiplied(0x76, 0x57, 0x3a, 0x90)
+    }
+}
 
 #[derive(Clone, Copy)]
 struct TermSize {
@@ -71,6 +99,8 @@ struct GlyphKey {
 struct Metrics {
     cell_width: f32,
     row_height: f32,
+    /// 所有字形共用的基线位置（行顶到基线）。
+    baseline: f32,
     fonts: [FontId; 4],
     stamp_font: FontId,
     stamp_width: f32,
@@ -85,6 +115,16 @@ impl Metrics {
 struct Renderer {
     metrics: Option<Metrics>,
     glyphs: HashMap<GlyphKey, Arc<egui::Galley>>,
+}
+
+/// 单个字形在 galley 内的基线位置；缺省按行高处理。
+fn glyph_baseline(galley: &egui::Galley) -> f32 {
+    galley
+        .rows
+        .first()
+        .and_then(|row| row.glyphs.first())
+        .map(|glyph| glyph.pos.y)
+        .unwrap_or(0.0)
 }
 
 impl Renderer {
@@ -117,9 +157,28 @@ impl Renderer {
         let cell_width = ctx
             .fonts(|fonts| fonts.glyph_width(&regular_id, 'M'))
             .max(1.0);
-        let row_height = ctx
+        let mut row_height = ctx
             .fonts(|fonts| fonts.row_height(&regular_id))
             .max(1.0);
+        let mut baseline = 0.0_f32;
+        for text in ["M", "中"] {
+            let probe = ctx.fonts(|fonts| -> Option<(f32, f32)> {
+                let galley = fonts.layout_no_wrap(
+                    text.to_owned(),
+                    regular_id.clone(),
+                    Color32::PLACEHOLDER,
+                );
+                let glyph = galley.rows.first()?.glyphs.first()?;
+                Some((glyph.pos.y, glyph.font_impl_height))
+            });
+            if let Some((pos_y, impl_height)) = probe {
+                baseline = baseline.max(pos_y);
+                row_height = row_height.max(impl_height);
+            }
+        }
+        if baseline <= 0.0 {
+            baseline = row_height;
+        }
         let stamp_font = FontId::new((font_size - 2.0).max(7.0), regular.clone());
         let stamp_width = ctx
             .fonts(|fonts| {
@@ -137,6 +196,7 @@ impl Renderer {
         self.metrics = Some(Metrics {
             cell_width,
             row_height,
+            baseline,
             fonts: [
                 regular_id,
                 FontId::new(font_size, bold),
@@ -177,12 +237,12 @@ impl Renderer {
         size: TermSize,
         highlighter: Option<&Highlighter>,
     ) {
-        let (cell_width, row_height) = {
+        let (cell_width, row_height, baseline) = {
             let metrics = self.metrics.as_ref().expect("字体度量未初始化");
-            (metrics.cell_width, metrics.row_height)
+            (metrics.cell_width, metrics.row_height, metrics.baseline)
         };
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 0.0, TERM_BG);
+        painter.rect_filled(rect, 0.0, bg());
 
         let grid = term.grid();
         let offset = grid.display_offset() as i32;
@@ -202,7 +262,7 @@ impl Renderer {
                 match run {
                     Some((_, color)) if color == background => {}
                     Some((start, color)) => {
-                        if color != TERM_BG {
+                        if color != bg() {
                             let x = rect.left() + start as f32 * cell_width;
                             painter.rect_filled(
                                 Rect::from_min_size(
@@ -221,7 +281,7 @@ impl Renderer {
                 }
             }
             if let Some((start, color)) = run {
-                if color != TERM_BG {
+                if color != bg() {
                     let x = rect.left() + start as f32 * cell_width;
                     painter.rect_filled(
                         Rect::from_min_size(
@@ -263,7 +323,7 @@ impl Renderer {
                         _ => font_style(cell),
                     };
                     let galley = self.glyph(ui, &text, style);
-                    let glyph_y = y + (row_height - galley.size().y) * 0.5;
+                    let glyph_y = y + baseline - glyph_baseline(&galley);
                     if wide {
                         let clip = Rect::from_min_size(
                             Pos2::new(x, y),
@@ -317,7 +377,7 @@ impl Renderer {
                                 Vec2::new(cell_width, row_height),
                             ),
                             0.0,
-                            SELECTION_BG,
+                            selection_bg(),
                         );
                     }
                 }
@@ -345,7 +405,7 @@ impl Renderer {
                     painter.rect_stroke(
                         cursor_rect,
                         0.0,
-                        Stroke::new(1.0_f32, CURSOR_COLOR),
+                        Stroke::new(1.0_f32, cursor_color()),
                         StrokeKind::Inside,
                     );
                 }
@@ -356,7 +416,7 @@ impl Renderer {
                             Pos2::new(x + cell_width, y + row_height),
                         ),
                         0.0,
-                        CURSOR_COLOR,
+                        cursor_color(),
                     );
                 }
                 CursorShape::Beam => {
@@ -366,7 +426,7 @@ impl Renderer {
                             Pos2::new(x + 1.5, y + row_height),
                         ),
                         0.0,
-                        CURSOR_COLOR,
+                        cursor_color(),
                     );
                 }
             }
@@ -435,10 +495,10 @@ fn draw_history(
     current_match: Option<usize>,
 ) {
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 0.0, TERM_BG);
+    painter.rect_filled(rect, 0.0, bg());
 
     for row in rows {
-        painter.galley(row.origin, row.galley.clone(), TERM_FG);
+        painter.galley(row.origin, row.galley.clone(), fg());
     }
 
     for row in rows {
@@ -451,9 +511,9 @@ fn draw_history(
                 break;
             }
             let color = if Some(begin + offset) == current_match {
-                CURRENT_MATCH_BG
+                current_match_bg()
             } else {
-                MATCH_BG
+                match_bg()
             };
             paint_byte_range(&painter, row, &line.text, item.start, item.end, color);
         }
@@ -471,7 +531,7 @@ fn draw_history(
                     &line.text,
                     start,
                     end,
-                    SELECTION_BG,
+                    selection_bg(),
                 );
             }
         }
@@ -662,7 +722,7 @@ fn span_format_highlight(
 fn base_format(metrics: &Metrics) -> TextFormat {
     TextFormat {
         font_id: metrics.font(FontStyle::Regular),
-        color: TERM_FG,
+        color: fg(),
         ..Default::default()
     }
 }
@@ -678,7 +738,7 @@ fn span_format(style: Style, metrics: &Metrics) -> TextFormat {
     TextFormat {
         font_id: metrics.font(font),
         color: foreground,
-        background: if background == TERM_BG {
+        background: if background == bg() {
             Color32::TRANSPARENT
         } else {
             background
@@ -798,6 +858,22 @@ impl TerminalView {
 
     pub fn clear_galley_cache(&mut self) {
         self.history_galleys.clear();
+    }
+
+    /// 配色切换后重建字形与历史布局缓存，避免沿用旧主题颜色。
+    pub fn refresh_theme(&mut self) {
+        self.reset_text_cache();
+    }
+
+    /// 字体切换后重建度量与布局缓存。
+    pub fn refresh_fonts(&mut self) {
+        self.reset_text_cache();
+    }
+
+    fn reset_text_cache(&mut self) {
+        self.renderer = Renderer::new();
+        self.history_galleys.clear();
+        self.history_rows.clear();
     }
 
     pub fn feed(&mut self, ctx: &egui::Context, bytes: &[u8]) {
@@ -922,7 +998,7 @@ impl TerminalView {
         self.layout_view(ui, content, view.highlighter);
         self.handle_pointer(ui, &response, cell_width, row_height, view.blocked);
 
-        ui.painter_at(rect).rect_filled(rect, 0.0, TERM_BG);
+        ui.painter_at(rect).rect_filled(rect, 0.0, bg());
         if self.history_view.is_some() && !self.history_rows.is_empty() {
             draw_history(
                 ui,
@@ -997,7 +1073,7 @@ impl TerminalView {
             return;
         }
         let painter = ui.painter_at(gutter);
-        painter.rect_filled(gutter, 0.0, TERM_BG);
+        painter.rect_filled(gutter, 0.0, bg());
         let metrics = self.renderer.metrics.as_ref().unwrap();
         let font = metrics.stamp_font.clone();
         let x = gutter.right() - 6.0;
@@ -1016,7 +1092,7 @@ impl TerminalView {
                     Align2::RIGHT_CENTER,
                     text,
                     font.clone(),
-                    STAMP_COLOR,
+                    stamp_color(),
                 );
             }
             return;
@@ -1048,7 +1124,7 @@ impl TerminalView {
                 Align2::RIGHT_CENTER,
                 text,
                 font.clone(),
-                STAMP_COLOR,
+                stamp_color(),
             );
         }
     }

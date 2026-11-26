@@ -1,6 +1,7 @@
 mod dialogs;
 mod highlight;
 mod history;
+mod macros_dialog;
 mod palette;
 mod search;
 mod selection;
@@ -16,10 +17,11 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, FontId, RichText, Stroke};
 use serial_core::{
-    list_ports, PortInfo, Profile, Session, SessionEvent, SessionWaker,
+    list_ports, Macro, PortInfo, Profile, Session, SessionEvent, SessionWaker,
 };
 
 use dialogs::ProfileDialog;
+use macros_dialog::MacroDialog;
 use settings_dialog::SettingsDialog;
 use shortcut::Shortcut;
 
@@ -352,34 +354,40 @@ impl Tab {
         let connected = self.session.is_some();
         ui.horizontal_centered(|ui| {
             let input_width = (ui.available_width() - 240.0).max(160.0);
+            let hint = RichText::new(if connected {
+                "输入数据…"
+            } else {
+                "连接已关闭"
+            })
+            .color(theme::text_faint());
             let response = ui.add_sized(
                 [input_width, 28.0],
                 egui::TextEdit::singleline(&mut self.send_text)
                     .font(egui::TextStyle::Monospace)
-                    .hint_text(if connected {
-                        "输入数据…"
-                    } else {
-                        "连接已关闭"
-                    }),
+                    .vertical_align(egui::Align::Center)
+                    .hint_text_font(FontId::new(11.0, egui::FontFamily::Monospace))
+                    .hint_text(hint),
             );
             if std::mem::take(&mut self.send_focus) {
                 response.request_focus();
             }
-            let focused = response.has_focus();
             let composing = ui.input(|input| {
                 input
                     .events
                     .iter()
                     .any(|event| matches!(event, egui::Event::Ime(_)))
             });
-            if focused && !composing {
-                let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
+            let submit = !composing
+                && response.lost_focus()
+                && ui.input(|input| input.key_pressed(egui::Key::Enter));
+            if submit {
+                self.send_current();
+                response.request_focus();
+            } else if response.has_focus() && !composing {
                 let up = ui.input(|input| input.key_pressed(egui::Key::ArrowUp));
                 let down = ui.input(|input| input.key_pressed(egui::Key::ArrowDown));
                 let escape = ui.input(|input| input.key_pressed(egui::Key::Escape));
-                if enter {
-                    self.send_current();
-                } else if up {
+                if up {
                     self.history_step(1);
                 } else if down {
                     self.history_step(-1);
@@ -417,9 +425,9 @@ impl Tab {
 
             let can_send = connected && !self.send_text.trim().is_empty();
             let button = egui::Button::new(
-                RichText::new("发送").size(12.0).color(theme::ACCENT_FG),
+                RichText::new("发送").size(12.0).color(theme::accent_fg()),
             )
-            .fill(theme::ACCENT)
+            .fill(theme::accent())
             .corner_radius(4.0)
             .min_size(egui::vec2(64.0, 28.0));
             if ui.add_enabled(can_send, button).clicked() {
@@ -432,7 +440,7 @@ impl Tab {
         if !self.search_open {
             let text = RichText::new("搜索  Ctrl+F")
                 .size(11.0)
-                .color(theme::TEXT_FAINT);
+                .color(theme::text_faint());
             if ui
                 .add(
                     egui::Button::new(text)
@@ -451,7 +459,11 @@ impl Tab {
             [190.0, 24.0],
             egui::TextEdit::singleline(&mut self.search.query)
                 .font(egui::TextStyle::Monospace)
-                .hint_text("搜索终端内容…"),
+                .vertical_align(egui::Align::Center)
+                .hint_text_font(FontId::new(11.0, egui::FontFamily::Monospace))
+                .hint_text(
+                    RichText::new("搜索终端内容…").color(theme::text_faint()),
+                ),
         );
         if std::mem::take(&mut self.search_focus) {
             response.request_focus();
@@ -478,7 +490,7 @@ impl Tab {
                 RichText::new(count)
                     .size(10.0)
                     .monospace()
-                    .color(theme::TEXT_FAINT),
+                    .color(theme::text_faint()),
             );
         }
         if ui.button("↑").on_hover_text("上一处").clicked() {
@@ -538,19 +550,27 @@ struct App {
     settings_dirty: Option<Instant>,
     dialog: ProfileDialog,
     settings_dialog: SettingsDialog,
+    macros: Vec<Macro>,
+    macros_path: PathBuf,
+    macro_dialog: MacroDialog,
+    next_macro_seq: u64,
+    looping_macro: Option<String>,
+    loop_last: Instant,
 }
 
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        theme::install_fonts(&cc.egui_ctx);
-        theme::apply(&cc.egui_ctx);
-
         let paths = serial_core::storage::AppPaths::resolve();
         let settings = serial_core::storage::load_json(
             &paths.settings_file,
             serial_core::Settings::default(),
         );
+        theme::set_terminal_font(&settings.font_family);
+        theme::install_fonts(&cc.egui_ctx);
+        theme::set_mode(theme::Mode::from_setting(&settings.theme));
+        theme::apply(&cc.egui_ctx);
         let profiles = serial_core::storage::load_json(&paths.profiles_file, Vec::new());
+        let macros = serial_core::storage::load_json(&paths.macros_file, Vec::new());
         let rules = match settings.highlight_rules.as_deref() {
             Some(rules) => rules.to_vec(),
             None => highlight::default_rules(),
@@ -581,6 +601,12 @@ impl App {
             settings_dirty: None,
             dialog: ProfileDialog::new(),
             settings_dialog: SettingsDialog::new(),
+            macros,
+            macros_path: paths.macros_file.clone(),
+            macro_dialog: MacroDialog::new(),
+            next_macro_seq: 0,
+            looping_macro: None,
+            loop_last: Instant::now(),
         };
         app.sidebar_width = app.sidebar_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
         app.refresh_ports();
@@ -651,6 +677,105 @@ impl App {
             serial_core::now_ms(),
             self.next_profile_seq
         )
+    }
+
+    fn save_macro(&mut self, item: Macro) {
+        match self.macros.iter_mut().find(|macro_item| macro_item.id == item.id) {
+            Some(existing) => {
+                *existing = item.clone();
+            }
+            None => {
+                self.macros.push(item.clone());
+            }
+        }
+        let _ = serial_core::storage::save_json(&self.macros_path, &self.macros);
+    }
+
+    fn delete_macro(&mut self, id: &str) {
+        self.macros.retain(|item| item.id != id);
+        if self.looping_macro.as_deref() == Some(id) {
+            self.looping_macro = None;
+        }
+        let _ = serial_core::storage::save_json(&self.macros_path, &self.macros);
+    }
+
+    fn new_macro_id(&mut self) -> String {
+        self.next_macro_seq += 1;
+        format!(
+            "macro-{}-{}",
+            serial_core::now_ms(),
+            self.next_macro_seq
+        )
+    }
+
+    fn send_macro(&mut self, index: usize) {
+        let Some(item) = self.macros.get(index).cloned() else {
+            return;
+        };
+        let bytes = match macro_bytes(&item) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                if let Some(tab) = self.tabs.get_mut(self.active) {
+                    tab.error = Some(err);
+                }
+                return;
+            }
+        };
+        if bytes.is_empty() {
+            return;
+        }
+        if let Some(tab) = self.tabs.get_mut(self.active) {
+            if tab.session.is_some() {
+                tab.error = None;
+                tab.send(&bytes);
+            }
+        }
+    }
+
+    fn send_macro_by_id(&mut self, id: &str) {
+        if let Some(index) = self
+            .macros
+            .iter()
+            .position(|item| item.id == id)
+        {
+            self.send_macro(index);
+        }
+    }
+
+    fn start_loop(&mut self, id: &str) {
+        self.looping_macro = Some(id.to_string());
+        self.loop_last = Instant::now();
+        self.send_macro_by_id(id);
+        self.ctx.request_repaint();
+    }
+
+    fn stop_loop(&mut self) {
+        self.looping_macro = None;
+    }
+
+    fn tick_loop(&mut self, ctx: &egui::Context) {
+        let Some(id) = self.looping_macro.clone() else {
+            return;
+        };
+        if self.tabs.is_empty() {
+            self.looping_macro = None;
+            return;
+        }
+        let Some(ms) = self
+            .macros
+            .iter()
+            .find(|item| item.id == id)
+            .and_then(|item| item.loop_ms)
+        else {
+            self.looping_macro = None;
+            return;
+        };
+        let interval = Duration::from_millis(ms.max(50));
+        if self.loop_last.elapsed() >= interval {
+            self.loop_last = Instant::now();
+            self.send_macro_by_id(&id);
+        }
+        ctx.request_repaint_after(interval.saturating_sub(self.loop_last.elapsed()));
     }
 
     fn open_profile(&mut self, profile: Profile) {
@@ -745,7 +870,7 @@ impl App {
                         RichText::new(text)
                             .size(10.0)
                             .monospace()
-                            .color(theme::TEXT_FAINT),
+                            .color(theme::text_faint()),
                     );
                 },
             );
@@ -782,9 +907,9 @@ impl App {
 
         ui.horizontal_centered(|ui| {
             let (label, fill, stroke, color) = if connected {
-                ("断开", theme::RED_TINT, theme::RED_STROKE, theme::RED)
+                ("断开", theme::red_tint(), theme::red_stroke(), theme::red())
             } else {
-                ("连接", theme::ACCENT_TINT, theme::ACCENT_STROKE, theme::ACCENT)
+                ("连接", theme::accent_tint(), theme::accent_stroke(), theme::accent())
             };
             let button = egui::Button::new(RichText::new(label).size(11.0).color(color))
                 .fill(fill)
@@ -797,10 +922,10 @@ impl App {
 
             let record_text = if recording { "停止录制" } else { "录制" };
             let record = egui::Button::new(
-                RichText::new(record_text).size(11.0).color(theme::TEXT_DIM),
+                RichText::new(record_text).size(11.0).color(theme::text_dim()),
             )
-            .fill(theme::HOVER)
-            .stroke(Stroke::new(1.0_f32, theme::LINE))
+            .fill(theme::hover())
+            .stroke(Stroke::new(1.0_f32, theme::line()))
             .corner_radius(6.0)
             .min_size(egui::vec2(72.0, 24.0));
             if ui.add_enabled(connected, record).clicked() {
@@ -871,6 +996,11 @@ impl App {
         let mut delete = None;
         let mut create = false;
         let mut open_settings = false;
+        let mut macro_create = false;
+        let mut macro_edit = None;
+        let mut macro_delete = None;
+        let mut macro_send = None;
+        let mut macro_loop = None;
 
         let width = ui.available_width();
         ui.allocate_ui_with_layout(
@@ -880,19 +1010,19 @@ impl App {
                 ui.add_space(12.0);
                 let (rect, _) =
                     ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::hover());
-                ui.painter().rect_filled(rect, 5.0, theme::ACCENT);
+                ui.painter().rect_filled(rect, 5.0, theme::accent());
                 ui.painter().text(
                     rect.center(),
                     egui::Align2::CENTER_CENTER,
                     "ST",
                     FontId::new(9.0, egui::FontFamily::Proportional),
-                    theme::ACCENT_FG,
+                    theme::accent_fg(),
                 );
                 ui.add_space(8.0);
                 ui.label(
                     RichText::new("SerialTool")
                         .size(12.0)
-                        .color(theme::TEXT),
+                        .color(theme::text()),
                 );
                 ui.with_layout(
                     egui::Layout::right_to_left(egui::Align::Center),
@@ -900,7 +1030,7 @@ impl App {
                         ui.add_space(8.0);
                         let text = RichText::new("设置")
                             .size(11.0)
-                            .color(theme::TEXT_FAINT);
+                            .color(theme::text_faint());
                         if ui
                             .add(
                                 egui::Button::new(text)
@@ -923,15 +1053,18 @@ impl App {
         ui.painter().hline(
             header_rect.x_range(),
             header_rect.bottom(),
-            Stroke::new(1.0_f32, theme::LINE_SOFT),
+            Stroke::new(1.0_f32, theme::line_soft()),
         );
 
         ui.add_space(6.0);
+        let list_height = ((ui.available_height() - 76.0) / 2.0).max(100.0);
         if section_header(ui, "连接配置", self.profiles.len()) {
             create = true;
         }
 
         egui::ScrollArea::vertical()
+            .id_salt("profile-list")
+            .max_height(list_height)
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.add_space(2.0);
@@ -955,14 +1088,35 @@ impl App {
                     }
                 }
                 if self.profiles.is_empty() {
-                    ui.add_space(16.0);
-                    ui.vertical_centered(|ui| {
-                        ui.label(
-                            RichText::new("还没有连接配置")
-                                .size(11.0)
-                                .color(theme::TEXT_FAINT),
-                        );
-                    });
+                    empty_hint(ui, "还没有连接配置");
+                }
+            });
+
+        if section_header(ui, "快捷发送", self.macros.len()) {
+            macro_create = true;
+        }
+        egui::ScrollArea::vertical()
+            .id_salt("macro-list")
+            .max_height(list_height)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.add_space(2.0);
+                for (index, item) in self.macros.iter().enumerate() {
+                    let looping = self.looping_macro.as_deref() == Some(item.id.as_str());
+                    let (send, edit_clicked, delete_clicked, loop_clicked) =
+                        macro_card(ui, item, looping);
+                    if edit_clicked {
+                        macro_edit = Some(item.id.clone());
+                    } else if delete_clicked {
+                        macro_delete = Some(item.id.clone());
+                    } else if loop_clicked {
+                        macro_loop = Some(item.id.clone());
+                    } else if send {
+                        macro_send = Some(index);
+                    }
+                }
+                if self.macros.is_empty() {
+                    empty_hint(ui, "还没有快捷命令");
                 }
             });
 
@@ -987,6 +1141,30 @@ impl App {
                 self.open_profile(profile);
             }
         }
+        if macro_create {
+            let id = self.new_macro_id();
+            self.macro_dialog.open_new(id);
+        }
+        if let Some(id) = macro_edit {
+            if let Some(item) =
+                self.macros.iter().find(|item| item.id == id).cloned()
+            {
+                self.macro_dialog.open_edit(&item);
+            }
+        }
+        if let Some(id) = macro_delete {
+            self.delete_macro(&id);
+        }
+        if let Some(id) = macro_loop {
+            if self.looping_macro.as_deref() == Some(id.as_str()) {
+                self.stop_loop();
+            } else {
+                self.start_loop(&id);
+            }
+        }
+        if let Some(index) = macro_send {
+            self.send_macro(index);
+        }
     }
 
     fn status_bar(&self, ui: &mut egui::Ui) {
@@ -996,9 +1174,9 @@ impl App {
             let (rect, _) =
                 ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
             let color = if connected {
-                theme::ACCENT
+                theme::accent()
             } else {
-                theme::MUTED
+                theme::muted()
             };
             ui.painter().circle_filled(rect.center(), 3.0, color);
 
@@ -1012,9 +1190,9 @@ impl App {
                 _ => "未连接".to_string(),
             };
             let text_color = if connected {
-                theme::ACCENT
+                theme::accent()
             } else {
-                theme::TEXT_DIM
+                theme::text_dim()
             };
             ui.label(RichText::new(text).size(10.0).monospace().color(text_color));
 
@@ -1022,7 +1200,7 @@ impl App {
                 RichText::new("|")
                     .size(10.0)
                     .monospace()
-                    .color(theme::MUTED),
+                    .color(theme::muted()),
             );
             let (rx, tx) = tab
                 .and_then(|tab| tab.session.as_ref())
@@ -1036,7 +1214,7 @@ impl App {
                 ))
                 .size(10.0)
                 .monospace()
-                .color(theme::TEXT_FAINT),
+                .color(theme::text_faint()),
             );
 
             if let Some(tab) = tab {
@@ -1044,7 +1222,7 @@ impl App {
                     RichText::new("|")
                         .size(10.0)
                         .monospace()
-                        .color(theme::MUTED),
+                        .color(theme::muted()),
                 );
                 ui.label(
                     RichText::new(format!(
@@ -1054,16 +1232,16 @@ impl App {
                     ))
                     .size(10.0)
                     .monospace()
-                    .color(theme::TEXT_FAINT),
+                    .color(theme::text_faint()),
                 );
                 if let Some(error) = &tab.error {
                     ui.label(
                         RichText::new("|")
                             .size(10.0)
                             .monospace()
-                            .color(theme::MUTED),
+                            .color(theme::muted()),
                     );
-                    ui.label(RichText::new(error).size(10.0).color(theme::RED));
+                    ui.label(RichText::new(error).size(10.0).color(theme::red()));
                 }
             }
 
@@ -1072,13 +1250,13 @@ impl App {
                     RichText::new("|")
                         .size(10.0)
                         .monospace()
-                        .color(theme::MUTED),
+                        .color(theme::muted()),
                 );
                 ui.label(
                     RichText::new(format!("会话 {}", self.tabs.len()))
                         .size(10.0)
                         .monospace()
-                        .color(theme::TEXT_FAINT),
+                        .color(theme::text_faint()),
                 );
             }
 
@@ -1093,7 +1271,7 @@ impl App {
                         ))
                         .size(10.0)
                         .monospace()
-                        .color(theme::TEXT_FAINT),
+                        .color(theme::text_faint()),
                     );
                 },
             );
@@ -1107,7 +1285,9 @@ impl eframe::App for App {
             tab.poll(ctx);
         }
 
-        let dialog_open = self.dialog.open || self.settings_dialog.open;
+        let dialog_open = self.dialog.open
+            || self.settings_dialog.open
+            || self.macro_dialog.open;
         let search_pressed = shortcut_pressed(
             ctx,
             &self.settings.shortcut_search,
@@ -1123,6 +1303,14 @@ impl eframe::App for App {
                 tab.send_focus = true;
             }
         }
+        if !dialog_open {
+            if let Some(index) = macro_shortcut(ctx) {
+                if index < self.macros.len() {
+                    self.send_macro(index);
+                }
+            }
+        }
+        self.tick_loop(ctx);
 
         let active = self.active;
         let has_tab = !self.tabs.is_empty();
@@ -1146,7 +1334,7 @@ impl eframe::App for App {
             .exact_height(STATUS_HEIGHT)
             .frame(
                 egui::Frame::new()
-                    .fill(theme::PANEL)
+                    .fill(theme::panel())
                     .inner_margin(egui::Margin::symmetric(12, 0)),
             )
             .show(ctx, |ui| {
@@ -1159,7 +1347,7 @@ impl eframe::App for App {
             .default_width(self.sidebar_width)
             .min_width(SIDEBAR_MIN)
             .max_width(SIDEBAR_MAX)
-            .frame(egui::Frame::new().fill(theme::SIDEBAR))
+            .frame(egui::Frame::new().fill(theme::sidebar()))
             .show(ctx, |ui| {
                 self.sidebar(ui);
             });
@@ -1174,7 +1362,7 @@ impl eframe::App for App {
 
         egui::TopBottomPanel::top("tabs")
             .exact_height(TAB_HEIGHT)
-            .frame(egui::Frame::new().fill(theme::APP))
+            .frame(egui::Frame::new().fill(theme::app()))
             .show(ctx, |ui| {
                 self.tabs_bar(ui);
             });
@@ -1184,7 +1372,7 @@ impl eframe::App for App {
                 .exact_height(TOOLBAR_HEIGHT)
                 .frame(
                     egui::Frame::new()
-                        .fill(theme::PANEL)
+                        .fill(theme::panel())
                         .inner_margin(egui::Margin::symmetric(12, 0)),
                 )
                 .show(ctx, |ui| {
@@ -1195,7 +1383,7 @@ impl eframe::App for App {
                 .exact_height(SENDBAR_HEIGHT)
                 .frame(
                     egui::Frame::new()
-                        .fill(theme::PANEL)
+                        .fill(theme::panel())
                         .inner_margin(egui::Margin::symmetric(12, 0)),
                 )
                 .show(ctx, |ui| {
@@ -1206,7 +1394,7 @@ impl eframe::App for App {
         }
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(theme::APP))
+            .frame(egui::Frame::new().fill(theme::app()))
             .show(ctx, |ui| {
                 if self.tabs.is_empty() {
                     let mut create = false;
@@ -1217,13 +1405,13 @@ impl eframe::App for App {
                         ui.label(
                             RichText::new("还没有打开的连接")
                                 .size(13.0)
-                                .color(theme::TEXT_DIM),
+                                .color(theme::text_dim()),
                         );
                         ui.add_space(4.0);
                         ui.label(
                             RichText::new("在左侧选择连接配置，或新建一个")
                                 .size(11.0)
-                                .color(theme::TEXT_FAINT),
+                                .color(theme::text_faint()),
                         );
                         ui.add_space(12.0);
                         if ui.button("＋ 新建连接配置").clicked() {
@@ -1236,8 +1424,9 @@ impl eframe::App for App {
                     }
                 } else {
                     let index = self.active;
-                    let modal_open =
-                        self.dialog.open || self.settings_dialog.open;
+                    let modal_open = self.dialog.open
+                        || self.settings_dialog.open
+                        || self.macro_dialog.open;
                     let tab = &mut self.tabs[index];
                     let capture = tab.search_open
                         || tab.close_search_after
@@ -1274,6 +1463,11 @@ impl eframe::App for App {
         let settings_actions = self.settings_dialog.show(ctx, &mut self.settings);
         self.apply_settings_actions(settings_actions, ctx);
 
+        let macro_result = self.macro_dialog.show(ctx);
+        if let Some(item) = macro_result.save {
+            self.save_macro(item);
+        }
+
         let active = self.active;
         for index in 0..self.tabs.len() {
             if std::mem::take(&mut self.tabs[index].close_search_after) {
@@ -1306,11 +1500,27 @@ impl App {
             self.save_settings();
             self.settings_dirty = None;
         }
+        if actions.theme {
+            theme::set_mode(theme::Mode::from_setting(&self.settings.theme));
+            theme::apply(ctx);
+            for tab in &mut self.tabs {
+                tab.terminal.refresh_theme();
+            }
+            ctx.request_repaint();
+        }
         if actions.font_size {
             let size = self.settings.font_size.max(6) as f32;
             for tab in &mut self.tabs {
                 tab.terminal.set_font_size(size);
             }
+        }
+        if actions.font_family {
+            theme::set_terminal_font(&self.settings.font_family);
+            theme::install_fonts(ctx);
+            for tab in &mut self.tabs {
+                tab.terminal.refresh_fonts();
+            }
+            ctx.request_repaint();
         }
         if actions.history_capacity {
             let capacity = self.settings.max_lines;
@@ -1364,14 +1574,14 @@ fn tab_item(
     );
     let painter = ui.painter();
     if active {
-        painter.rect_filled(rect, 0.0, theme::ELEVATED);
+        painter.rect_filled(rect, 0.0, theme::elevated());
     } else if response.hovered() {
-        painter.rect_filled(rect, 0.0, theme::HOVER);
+        painter.rect_filled(rect, 0.0, theme::hover());
     }
     painter.vline(
         rect.right() - 0.5,
         rect.y_range(),
-        Stroke::new(1.0_f32, theme::LINE),
+        Stroke::new(1.0_f32, theme::line()),
     );
 
     let dot = egui::Rect::from_center_size(
@@ -1380,12 +1590,12 @@ fn tab_item(
     );
     let dot_color = if tab.session.is_some() {
         if active {
-            theme::SKY
+            theme::sky()
         } else {
-            theme::ACCENT
+            theme::accent()
         }
     } else {
-        theme::MUTED
+        theme::muted()
     };
     painter.rect_filled(dot, 1.0, dot_color);
 
@@ -1400,9 +1610,9 @@ fn tab_item(
         text,
         FontId::monospace(11.0),
         if active {
-            theme::TEXT
+            theme::text()
         } else {
-            theme::TEXT_FAINT
+            theme::text_faint()
         },
     );
 
@@ -1422,9 +1632,9 @@ fn tab_item(
             "×",
             FontId::proportional(13.0),
             if close.hovered() {
-                theme::RED
+                theme::red()
             } else {
-                theme::TEXT_FAINT
+                theme::text_faint()
             },
         );
     }
@@ -1438,7 +1648,7 @@ fn tab_item(
                 rect.max,
             ),
             0.0,
-            theme::SKY,
+            theme::sky(),
         );
     }
     (response.clicked(), false)
@@ -1450,14 +1660,14 @@ fn plus_button(ui: &mut egui::Ui) -> bool {
         egui::Sense::click(),
     );
     if response.hovered() {
-        ui.painter().rect_filled(rect, 0.0, theme::HOVER);
+        ui.painter().rect_filled(rect, 0.0, theme::hover());
     }
     ui.painter().text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
         "＋",
         FontId::proportional(14.0),
-        theme::TEXT_FAINT,
+        theme::text_faint(),
     );
     response.clicked()
 }
@@ -1473,19 +1683,19 @@ fn section_header(ui: &mut egui::Ui, title: &str, count: usize) -> bool {
             ui.label(
                 RichText::new(title)
                     .size(11.0)
-                    .color(theme::TEXT_FAINT),
+                    .color(theme::text_faint()),
             );
             ui.label(
                 RichText::new(count.to_string())
                     .size(10.0)
                     .monospace()
-                    .color(theme::TEXT_FAINT),
+                    .color(theme::text_faint()),
             );
             ui.with_layout(
                 egui::Layout::right_to_left(egui::Align::Center),
                 |ui| {
                     ui.add_space(8.0);
-                    let text = RichText::new("＋").size(13.0).color(theme::TEXT_FAINT);
+                    let text = RichText::new("＋").size(13.0).color(theme::text_faint());
                     if ui
                         .add(
                             egui::Button::new(text)
@@ -1505,45 +1715,137 @@ fn section_header(ui: &mut egui::Ui, title: &str, count: usize) -> bool {
     add
 }
 
+#[derive(Clone, Copy)]
+enum CardAction {
+    Edit,
+    Delete,
+}
+
+fn card_icon_button(ui: &mut egui::Ui, action: CardAction, hint: &str) -> bool {
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(20.0, 20.0),
+        egui::Sense::click(),
+    );
+    let color = if response.hovered() {
+        theme::text()
+    } else {
+        theme::muted()
+    };
+    let stroke = Stroke::new(1.2_f32, color);
+    let painter = ui.painter();
+    let center = rect.center();
+    match action {
+        CardAction::Edit => {
+            let tip = egui::pos2(center.x - 4.4, center.y + 4.4);
+            let start = egui::pos2(center.x - 2.4, center.y + 2.4);
+            let end = egui::pos2(center.x + 3.8, center.y - 3.8);
+            let offset = egui::vec2(1.5, 1.5);
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    start + offset,
+                    end + offset,
+                    end - offset,
+                    start - offset,
+                ],
+                color,
+                Stroke::NONE,
+            ));
+            painter.add(egui::Shape::convex_polygon(
+                vec![tip, start + offset, start - offset],
+                color,
+                Stroke::NONE,
+            ));
+        }
+        CardAction::Delete => {
+            let top = center.y - 4.2;
+            painter.line_segment(
+                [
+                    egui::pos2(center.x - 4.2, top),
+                    egui::pos2(center.x + 4.2, top),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    egui::pos2(center.x - 1.6, top - 1.6),
+                    egui::pos2(center.x + 1.6, top - 1.6),
+                ],
+                stroke,
+            );
+            painter.rect_stroke(
+                egui::Rect::from_min_max(
+                    egui::pos2(center.x - 3.2, top + 1.2),
+                    egui::pos2(center.x + 3.2, center.y + 4.6),
+                ),
+                egui::CornerRadius::same(1),
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            painter.line_segment(
+                [
+                    egui::pos2(center.x - 1.2, top + 2.6),
+                    egui::pos2(center.x - 1.2, center.y + 3.0),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    egui::pos2(center.x + 1.2, top + 2.6),
+                    egui::pos2(center.x + 1.2, center.y + 3.0),
+                ],
+                stroke,
+            );
+        }
+    }
+    response.on_hover_text(hint).clicked()
+}
+
 fn profile_card(
     ui: &mut egui::Ui,
     profile: &Profile,
     connected: bool,
     opened: bool,
 ) -> (bool, bool, bool) {
+    let mut open = false;
     let mut edit = false;
     let mut delete = false;
     let frame = egui::Frame::new()
         .fill(if opened {
-            theme::ACCENT_TINT
+            theme::accent_tint()
         } else {
             Color32::TRANSPARENT
         })
         .stroke(Stroke::new(
             1.0_f32,
             if opened {
-                theme::ACCENT_STROKE
+                theme::accent_stroke()
             } else {
                 Color32::TRANSPARENT
             },
         ))
         .corner_radius(6.0)
         .inner_margin(egui::Margin::symmetric(10, 7));
-    let inner = ui
+    let _inner = ui
         .push_id(("profile-card", &profile.id), |ui| {
             ui.set_width(ui.available_width());
             frame.show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(if profile.name.is_empty() {
-                            profile.port_name.as_str()
-                        } else {
-                            profile.name.as_str()
-                        })
-                        .size(12.0)
-                        .color(theme::TEXT),
+                    let name = ui.add(
+                        egui::Label::new(
+                            RichText::new(if profile.name.is_empty() {
+                                profile.port_name.as_str()
+                            } else {
+                                profile.name.as_str()
+                            })
+                            .size(12.0)
+                            .color(theme::text()),
+                        )
+                        .sense(egui::Sense::click()),
                     );
+                    if name.clicked() {
+                        open = true;
+                    }
                     if connected {
                         let (rect, _) = ui.allocate_exact_size(
                             egui::vec2(6.0, 6.0),
@@ -1552,79 +1854,235 @@ fn profile_card(
                         ui.painter().circle_filled(
                             rect.center(),
                             3.0,
-                            theme::ACCENT,
+                            theme::accent(),
                         );
                     }
                     ui.with_layout(
                         egui::Layout::right_to_left(egui::Align::Center),
                         |ui| {
-                            if ui
-                                .add(
-                                    egui::Button::new(
-                                        RichText::new("删")
-                                            .size(10.0)
-                                            .color(theme::TEXT_FAINT),
-                                    )
-                                    .fill(Color32::TRANSPARENT)
-                                    .stroke(Stroke::NONE),
-                                )
-                                .on_hover_text("删除配置")
-                                .clicked()
-                            {
+                            if card_icon_button(ui, CardAction::Delete, "删除配置") {
                                 delete = true;
                             }
-                            if ui
-                                .add(
-                                    egui::Button::new(
-                                        RichText::new("改")
-                                            .size(10.0)
-                                            .color(theme::TEXT_FAINT),
-                                    )
-                                    .fill(Color32::TRANSPARENT)
-                                    .stroke(Stroke::NONE),
-                                )
-                                .on_hover_text("编辑配置")
-                                .clicked()
-                            {
+                            if card_icon_button(ui, CardAction::Edit, "编辑配置") {
                                 edit = true;
                             }
                         },
                     );
                 });
-                ui.label(
-                    RichText::new(format!(
-                        "{} · {} · {}{}{}",
-                        if profile.port_name.is_empty() {
-                            "未选择端口"
-                        } else {
-                            profile.port_name.as_str()
-                        },
-                        profile.baud_rate,
-                        profile.data_bits,
-                        parity_letter(&profile.parity),
-                        profile.stop_bits
-                    ))
-                    .size(10.0)
-                    .monospace()
-                    .color(theme::TEXT_FAINT),
+                let details = ui.add(
+                    egui::Label::new(
+                        RichText::new(format!(
+                            "{} · {} · {}{}{}",
+                            if profile.port_name.is_empty() {
+                                "未选择端口"
+                            } else {
+                                profile.port_name.as_str()
+                            },
+                            profile.baud_rate,
+                            profile.data_bits,
+                            parity_letter(&profile.parity),
+                            profile.stop_bits
+                        ))
+                        .size(10.0)
+                        .monospace()
+                        .color(theme::text_faint()),
+                    )
+                    .sense(egui::Sense::click()),
                 );
+                if details.clicked() {
+                    open = true;
+                }
             })
         })
         .inner;
 
     if !edit && !delete {
-        let clicked = inner.response.interact(egui::Sense::click()).clicked();
-        return (clicked, false, false);
+        return (open, false, false);
     }
     (false, edit, delete)
+}
+
+fn macro_card(
+    ui: &mut egui::Ui,
+    item: &Macro,
+    looping: bool,
+) -> (bool, bool, bool, bool) {
+    let mut send = false;
+    let mut edit = false;
+    let mut delete = false;
+    let mut toggle_loop = false;
+    let frame = egui::Frame::new()
+        .fill(if looping {
+            Color32::from_rgba_premultiplied(0x14, 0x1e, 0x26, 26)
+        } else {
+            Color32::TRANSPARENT
+        })
+        .stroke(Stroke::new(
+            1.0_f32,
+            if looping {
+                Color32::from_rgba_premultiplied(0x3d, 0x56, 0x6b, 80)
+            } else {
+                Color32::TRANSPARENT
+            },
+        ))
+        .corner_radius(6.0)
+        .inner_margin(egui::Margin::symmetric(10, 7));
+    let _inner = ui
+        .push_id(("macro-card", &item.id), |ui| {
+            ui.set_width(ui.available_width());
+            frame.show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let name = ui.add(
+                        egui::Label::new(
+                            RichText::new(&item.name)
+                                .size(12.0)
+                                .color(theme::text()),
+                        )
+                        .sense(egui::Sense::click()),
+                    );
+                    if name.clicked() {
+                        send = true;
+                    }
+                    let (label, color) = if item.format == "hex" {
+                        ("HEX", theme::amber())
+                    } else {
+                        ("TEXT", theme::muted())
+                    };
+                    ui.label(RichText::new(label).size(9.0).color(color));
+                    if let Some(ms) = item.loop_ms {
+                        ui.label(
+                            RichText::new(format!("{ms}ms"))
+                                .size(9.0)
+                                .color(theme::sky()),
+                        );
+                    }
+                    ui.with_layout(
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            if card_icon_button(ui, CardAction::Delete, "删除命令") {
+                                delete = true;
+                            }
+                            if card_icon_button(ui, CardAction::Edit, "编辑命令") {
+                                edit = true;
+                            }
+                            if item.loop_ms.is_some()
+                                && ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new(if looping {
+                                                "停止"
+                                            } else {
+                                                "循环"
+                                            })
+                                            .size(10.0)
+                                            .color(if looping {
+                                                theme::sky()
+                                            } else {
+                                                theme::text_faint()
+                                            }),
+                                        )
+                                        .fill(Color32::TRANSPARENT)
+                                        .stroke(Stroke::NONE),
+                                    )
+                                    .on_hover_text(if looping {
+                                        "停止循环"
+                                    } else {
+                                        "循环发送"
+                                    })
+                                    .clicked()
+                            {
+                                toggle_loop = true;
+                            }
+                        },
+                    );
+                });
+                let preview: String = item
+                    .payload
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let preview: String = preview.chars().take(60).collect();
+                let preview = ui.add(
+                    egui::Label::new(
+                        RichText::new(preview)
+                            .size(10.0)
+                            .monospace()
+                            .color(theme::text_faint()),
+                    )
+                    .sense(egui::Sense::click()),
+                );
+                if preview.clicked() {
+                    send = true;
+                }
+            })
+        })
+        .inner;
+
+    if !edit && !delete && !toggle_loop {
+        return (send, false, false, false);
+    }
+    (false, edit, delete, toggle_loop)
+}
+
+fn empty_hint(ui: &mut egui::Ui, text: &str) {
+    ui.add_space(16.0);
+    ui.vertical_centered(|ui| {
+        ui.label(RichText::new(text).size(11.0).color(theme::text_faint()));
+    });
+}
+
+fn macro_bytes(item: &Macro) -> Result<Vec<u8>, String> {
+    if item.format == "hex" {
+        return serial_core::parse_hex(&item.payload);
+    }
+    let mut bytes = item.payload.as_bytes().to_vec();
+    match item.append.as_str() {
+        "crlf" => bytes.extend_from_slice(b"\r\n"),
+        "cr" => bytes.push(b'\r'),
+        "lf" => bytes.push(b'\n'),
+        _ => {}
+    }
+    Ok(bytes)
+}
+
+fn macro_shortcut(ctx: &egui::Context) -> Option<usize> {
+    ctx.input(|input| {
+        input.events.iter().find_map(|event| {
+            let egui::Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } = event
+            else {
+                return None;
+            };
+            if !modifiers.ctrl || modifiers.alt || modifiers.shift {
+                return None;
+            }
+            match key {
+                egui::Key::Num1 => Some(0),
+                egui::Key::Num2 => Some(1),
+                egui::Key::Num3 => Some(2),
+                egui::Key::Num4 => Some(3),
+                egui::Key::Num5 => Some(4),
+                egui::Key::Num6 => Some(5),
+                egui::Key::Num7 => Some(6),
+                egui::Key::Num8 => Some(7),
+                egui::Key::Num9 => Some(8),
+                _ => None,
+            }
+        })
+    })
 }
 
 fn toolbar_toggle(ui: &mut egui::Ui, on: bool, label: &str) -> bool {
     let text = RichText::new(label)
         .size(11.0)
-        .color(if on { theme::ACCENT } else { theme::TEXT_FAINT });
+        .color(if on { theme::accent() } else { theme::text_faint() });
     let fill = if on {
-        theme::ACCENT_TINT
+        theme::accent_tint()
     } else {
         Color32::TRANSPARENT
     };
@@ -1658,7 +2116,7 @@ fn format_bytes(value: u64) -> String {
 fn top_line(ui: &egui::Ui) {
     let rect = ui.max_rect();
     ui.painter()
-        .hline(rect.x_range(), rect.top() + 0.5, Stroke::new(1.0_f32, theme::LINE));
+        .hline(rect.x_range(), rect.top() + 0.5, Stroke::new(1.0_f32, theme::line()));
 }
 
 fn bottom_line(ui: &egui::Ui) {
@@ -1666,7 +2124,7 @@ fn bottom_line(ui: &egui::Ui) {
     ui.painter().hline(
         rect.x_range(),
         rect.bottom() - 0.5,
-        Stroke::new(1.0_f32, theme::LINE),
+        Stroke::new(1.0_f32, theme::line()),
     );
 }
 

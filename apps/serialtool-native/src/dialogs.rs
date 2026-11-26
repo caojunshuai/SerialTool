@@ -74,7 +74,7 @@ impl ProfileDialog {
                 });
                 ui.add_space(10.0);
 
-                ui.label(RichText::new("配置名称").size(11.0).color(theme::TEXT_FAINT));
+                ui.label(RichText::new("配置名称").size(11.0).color(theme::text_faint()));
                 let width = ui.available_width();
                 let response = ui.add_sized(
                     [width, 26.0],
@@ -86,7 +86,7 @@ impl ProfileDialog {
                 }
                 ui.add_space(8.0);
 
-                ui.label(RichText::new("串口").size(11.0).color(theme::TEXT_FAINT));
+                ui.label(RichText::new("串口").size(11.0).color(theme::text_faint()));
                 ui.horizontal(|ui| {
                     let current = if self.form.port_name.is_empty() {
                         "未发现串口".to_string()
@@ -119,7 +119,7 @@ impl ProfileDialog {
                                         "{}（不可用）",
                                         self.form.port_name
                                     ))
-                                    .color(theme::AMBER),
+                                    .color(theme::amber()),
                                 );
                             }
                         });
@@ -137,7 +137,7 @@ impl ProfileDialog {
                     .spacing([16.0, 8.0])
                     .show(ui, |ui| {
                         ui.label(
-                            RichText::new("波特率").size(11.0).color(theme::TEXT_FAINT),
+                            RichText::new("波特率").size(11.0).color(theme::text_faint()),
                         );
                         egui::ComboBox::from_id_salt("profile-baud")
                             .selected_text(self.form.baud_rate.to_string())
@@ -154,7 +154,7 @@ impl ProfileDialog {
                         ui.end_row();
 
                         ui.label(
-                            RichText::new("数据位").size(11.0).color(theme::TEXT_FAINT),
+                            RichText::new("数据位").size(11.0).color(theme::text_faint()),
                         );
                         egui::ComboBox::from_id_salt("profile-data-bits")
                             .selected_text(self.form.data_bits.to_string())
@@ -171,7 +171,7 @@ impl ProfileDialog {
                         ui.end_row();
 
                         ui.label(
-                            RichText::new("校验位").size(11.0).color(theme::TEXT_FAINT),
+                            RichText::new("校验位").size(11.0).color(theme::text_faint()),
                         );
                         egui::ComboBox::from_id_salt("profile-parity")
                             .selected_text(parity_text(&self.form.parity))
@@ -196,7 +196,7 @@ impl ProfileDialog {
                         ui.end_row();
 
                         ui.label(
-                            RichText::new("停止位").size(11.0).color(theme::TEXT_FAINT),
+                            RichText::new("停止位").size(11.0).color(theme::text_faint()),
                         );
                         egui::ComboBox::from_id_salt("profile-stop-bits")
                             .selected_text(self.form.stop_bits.clone())
@@ -216,7 +216,7 @@ impl ProfileDialog {
                         ui.end_row();
 
                         ui.label(
-                            RichText::new("流控").size(11.0).color(theme::TEXT_FAINT),
+                            RichText::new("流控").size(11.0).color(theme::text_faint()),
                         );
                         egui::ComboBox::from_id_salt("profile-flow")
                             .selected_text(flow_text(&self.form.flow_control))
@@ -255,9 +255,9 @@ impl ProfileDialog {
                         cancel_clicked = true;
                     }
                     let save = egui::Button::new(
-                        RichText::new("保存").size(12.0).color(theme::ACCENT_FG),
+                        RichText::new("保存").size(12.0).color(theme::accent_fg()),
                     )
-                    .fill(theme::ACCENT)
+                    .fill(theme::accent())
                     .corner_radius(4.0);
                     if ui
                         .add_enabled(!self.form.port_name.is_empty(), save)
