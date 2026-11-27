@@ -10,8 +10,12 @@ pub mod session;
 pub mod storage;
 pub mod text;
 
-pub use model::{Counters, HighlightRule, Macro, Profile, Settings};
+pub use model::{
+    Counters, HighlightRule, Macro, Profile, Settings, ShellOptions, SshOptions,
+};
 pub use ports::{list_ports, PortInfo};
 pub use record::{RecordingInfo, SessionLogger};
 pub use session::{Session, SessionEvent, SessionWaker};
-pub use text::{format_ts, now_ms, parse_hex, strip_ansi, LineSplitter, Utf8Stream};
+pub use text::{
+    format_ts, now_ms, parse_hex, strip_ansi, ByteDecoder, LineSplitter, Utf8Stream,
+};

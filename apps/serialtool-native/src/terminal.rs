@@ -922,6 +922,13 @@ impl TerminalView {
         self.recorder.history().len()
     }
 
+    /// 当前终端网格尺寸：(列, 行)。
+    pub fn term_size(&self) -> (u16, u16) {
+        let columns = self.size.columns.min(u16::MAX as usize) as u16;
+        let lines = self.size.lines.min(u16::MAX as usize) as u16;
+        (columns, lines)
+    }
+
     pub fn history(&self) -> &HistoryBuffer {
         self.recorder.history()
     }

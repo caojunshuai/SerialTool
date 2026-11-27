@@ -1,6 +1,7 @@
 // 发布版不弹控制台窗口；调试版保留控制台方便看日志。
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod auth_dialog;
 mod dialogs;
 mod highlight;
 mod history;
@@ -20,8 +21,10 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, FontId, RichText, Stroke};
 use serial_core::{
-    list_ports, Macro, PortInfo, Profile, Session, SessionEvent, SessionWaker,
+    list_ports, Macro, PortInfo, Profile, RecordingInfo, Session, SessionEvent,
+    SessionWaker,
 };
+use shell_core::{Event as ShellEvent, LocalShell, SshSession};
 
 use dialogs::ProfileDialog;
 use macros_dialog::MacroDialog;
@@ -64,12 +67,139 @@ impl AppendMode {
     }
 }
 
+/// 会话后端；三种类型对界面暴露同一组操作。
+enum SessionBackend {
+    Serial(Box<Session>),
+    Pty(LocalShell),
+    Ssh(SshSession),
+}
+
+enum BackendEvent {
+    Data(String),
+    Closed { message: Option<String>, error: bool },
+    Ask(shell_core::Ask),
+}
+
+impl SessionBackend {
+    fn try_recv(&self) -> Option<BackendEvent> {
+        match self {
+            Self::Serial(session) => session.try_recv().map(serial_event),
+            Self::Pty(session) => session.try_recv().map(shell_event),
+            Self::Ssh(session) => session.try_recv().map(shell_event),
+        }
+    }
+
+    fn drain(&self) -> Vec<BackendEvent> {
+        match self {
+            Self::Serial(session) => {
+                session.drain().into_iter().map(serial_event).collect()
+            }
+            Self::Pty(session) => {
+                session.drain().into_iter().map(shell_event).collect()
+            }
+            Self::Ssh(session) => {
+                session.drain().into_iter().map(shell_event).collect()
+            }
+        }
+    }
+
+    fn send_bytes(&mut self, bytes: &[u8]) -> Result<(), String> {
+        match self {
+            Self::Serial(session) => session.send_bytes(bytes),
+            Self::Pty(session) => session.send_bytes(bytes),
+            Self::Ssh(session) => session.send_bytes(bytes),
+        }
+    }
+
+    fn send_text(&mut self, text: &str) -> Result<usize, String> {
+        match self {
+            Self::Serial(session) => session.send_text(text),
+            Self::Pty(session) => session.send_text(text),
+            Self::Ssh(session) => session.send_text(text),
+        }
+    }
+
+    fn send_hex(&mut self, hex: &str) -> Result<usize, String> {
+        match self {
+            Self::Serial(session) => session.send_hex(hex),
+            Self::Pty(session) => session.send_hex(hex),
+            Self::Ssh(session) => session.send_hex(hex),
+        }
+    }
+
+    fn resize(&mut self, columns: u16, lines: u16) {
+        match self {
+            Self::Serial(_) => {}
+            Self::Pty(session) => session.resize(columns, lines),
+            Self::Ssh(session) => session.resize(columns, lines),
+        }
+    }
+
+    fn start_recording(
+        &mut self,
+        root: &Path,
+        mode: &str,
+        timestamps: bool,
+    ) -> Result<RecordingInfo, String> {
+        match self {
+            Self::Serial(session) => session.start_recording(root, mode, timestamps),
+            Self::Pty(session) => session.start_recording(root, mode, timestamps),
+            Self::Ssh(session) => session.start_recording(root, mode, timestamps),
+        }
+    }
+
+    fn stop_recording(&mut self) -> Option<RecordingInfo> {
+        match self {
+            Self::Serial(session) => session.stop_recording(),
+            Self::Pty(session) => session.stop_recording(),
+            Self::Ssh(session) => session.stop_recording(),
+        }
+    }
+
+    fn is_recording(&self) -> bool {
+        match self {
+            Self::Serial(session) => session.is_recording(),
+            Self::Pty(session) => session.is_recording(),
+            Self::Ssh(session) => session.is_recording(),
+        }
+    }
+
+    fn recording_info(&self) -> Option<RecordingInfo> {
+        match self {
+            Self::Serial(session) => session.recording_info(),
+            Self::Pty(session) => session.recording_info(),
+            Self::Ssh(session) => session.recording_info(),
+        }
+    }
+
+    fn counters(&self) -> (u64, u64) {
+        match self {
+            Self::Serial(session) => {
+                (session.counters.rx(), session.counters.tx())
+            }
+            Self::Pty(session) => session.counters(),
+            Self::Ssh(session) => session.counters(),
+        }
+    }
+
+    fn disconnect(&mut self) {
+        match self {
+            Self::Serial(session) => session.disconnect(),
+            Self::Pty(session) => session.disconnect(),
+            Self::Ssh(session) => session.disconnect(),
+        }
+    }
+}
+
 /// 一个会话标签：连接配置、终端、串口会话与搜索状态都相互独立。
 struct Tab {
     id: u64,
     profile: Profile,
     terminal: terminal::TerminalView,
-    session: Option<Session>,
+    pending_ask: Option<shell_core::Ask>,
+    auth: auth_dialog::AuthDialog,
+    session: Option<SessionBackend>,
+    last_pty_size: Option<(u16, u16)>,
     error: Option<String>,
     pending_text: String,
     search: search::SearchState,
@@ -96,7 +226,10 @@ impl Tab {
             id,
             profile,
             terminal,
+            pending_ask: None,
+            auth: auth_dialog::AuthDialog::new(),
             session: None,
+            last_pty_size: None,
             error: None,
             pending_text: String::new(),
             search: search::SearchState::new(),
@@ -139,20 +272,52 @@ impl Tab {
     }
 
     fn connect(&mut self, ctx: &egui::Context) {
-        if self.session.is_some() || self.profile.port_name.is_empty() {
+        if self.session.is_some() {
             return;
         }
         self.error = None;
         let waker_ctx = ctx.clone();
         let waker: SessionWaker = Arc::new(move || waker_ctx.request_repaint());
-        match Session::open_with_waker(self.id, &self.profile, Some(waker)) {
-            Ok(session) => {
+        let kind = self.profile.kind.as_str();
+        let result: Result<(SessionBackend, String), String> = match kind {
+            "shell" => LocalShell::open(self.id, &self.profile, Some(waker)).map(
+                |session| {
+                    (
+                        SessionBackend::Pty(session),
+                        format!("· 已打开 {}", shell_label(&self.profile)),
+                    )
+                },
+            ),
+            "ssh" => SshSession::open(self.id, &self.profile, Some(waker)).map(
+                |session| {
+                    (
+                        SessionBackend::Ssh(session),
+                        format!("· 已连接 SSH {}", self.profile.port_name),
+                    )
+                },
+            ),
+            _ => {
+                if self.profile.port_name.is_empty() {
+                    return;
+                }
+                Session::open_with_waker(self.id, &self.profile, Some(waker)).map(
+                    |session| {
+                        (
+                            SessionBackend::Serial(Box::new(session)),
+                            format!(
+                                "· 已连接 {} @ {} 波特",
+                                self.profile.port_name, self.profile.baud_rate
+                            ),
+                        )
+                    },
+                )
+            }
+        };
+        match result {
+            Ok((session, text)) => {
                 self.pending_text.clear();
+                self.last_pty_size = None;
                 self.session = Some(session);
-                let text = format!(
-                    "· 已连接 {} @ {} 波特",
-                    self.profile.port_name, self.profile.baud_rate
-                );
                 self.marker(ctx, &text);
             }
             Err(err) => {
@@ -163,24 +328,33 @@ impl Tab {
     }
 
     fn disconnect(&mut self, ctx: &egui::Context) {
+        // 先丢弃待回复的 Ask，等待认证的 SSH 线程才能退出。
+        self.pending_ask = None;
+        self.auth.reset();
         if let Some(mut session) = self.session.take() {
             session.disconnect();
-            while let Some(event) = session.try_recv() {
-                if let SessionEvent::Data { text } = event {
+            for event in session.drain() {
+                if let BackendEvent::Data(text) = event {
                     self.pending_text.push_str(&text);
                 }
             }
-            self.marker(ctx, "· 已断开（端口已关闭，可再次连接）");
+            let text = if self.profile.kind == "serial" {
+                "· 已断开（端口已关闭，可再次连接）"
+            } else {
+                "· 已断开（可再次连接）"
+            };
+            self.marker(ctx, text);
         }
+        self.last_pty_size = None;
     }
 
     fn poll(&mut self, ctx: &egui::Context) {
         let mut closed: Option<Option<String>> = None;
         if let Some(session) = &self.session {
-            while let Ok(event) = session.events().try_recv() {
+            while let Some(event) = session.try_recv() {
                 match event {
-                    SessionEvent::Data { text } => self.pending_text.push_str(&text),
-                    SessionEvent::Closed { message, error } => {
+                    BackendEvent::Data(text) => self.pending_text.push_str(&text),
+                    BackendEvent::Closed { message, error } => {
                         closed = Some(message.or_else(|| {
                             if error {
                                 Some("连接已断开".into())
@@ -188,6 +362,10 @@ impl Tab {
                                 None
                             }
                         }));
+                    }
+                    BackendEvent::Ask(ask) => {
+                        self.auth.reset();
+                        self.pending_ask = Some(ask);
                     }
                 }
             }
@@ -208,8 +386,18 @@ impl Tab {
 
         if let Some(message) = closed {
             self.session = None;
-            self.error = message;
-            self.marker(ctx, "· 连接已断开");
+            self.pending_ask = None;
+            self.last_pty_size = None;
+            match message {
+                Some(text) => {
+                    self.marker_error(ctx, &format!("· {text}"));
+                    self.error = Some(text);
+                }
+                None => {
+                    self.error = None;
+                    self.marker(ctx, "· 连接已断开");
+                }
+            }
         }
     }
 
@@ -255,11 +443,11 @@ impl Tab {
 
     fn send_current(&mut self) {
         let text = self.send_text.clone();
-        let bytes = match self.send_format {
+        if text.is_empty() || self.session.is_none() {
+            return;
+        }
+        let result = match self.send_format {
             SendFormat::Text => {
-                if text.is_empty() {
-                    return;
-                }
                 let mut bytes = text.clone().into_bytes();
                 match self.send_append {
                     AppendMode::None => {}
@@ -267,28 +455,29 @@ impl Tab {
                     AppendMode::Cr => bytes.push(b'\r'),
                     AppendMode::Lf => bytes.push(b'\n'),
                 }
-                bytes
-            }
-            SendFormat::Hex => match serial_core::parse_hex(&text) {
-                Ok(bytes) => bytes,
-                Err(err) => {
-                    self.error = Some(err);
-                    return;
+                let session = self.session.as_mut().expect("session checked");
+                if self.send_append == AppendMode::None {
+                    session.send_text(&text)
+                } else {
+                    session.send_bytes(&bytes).map(|_| bytes.len())
                 }
-            },
+            }
+            SendFormat::Hex => self
+                .session
+                .as_mut()
+                .expect("session checked")
+                .send_hex(&text),
         };
-        if bytes.is_empty() {
-            return;
+        match result {
+            Ok(_) => {
+                self.error = None;
+                self.send_history.retain(|item| item != &text);
+                self.send_history.insert(0, text);
+                self.send_history.truncate(100);
+                self.send_cursor = -1;
+            }
+            Err(err) => self.error = Some(err),
         }
-        if self.session.is_none() {
-            return;
-        }
-        self.error = None;
-        self.send(&bytes);
-        self.send_history.retain(|item| item != &text);
-        self.send_history.insert(0, text);
-        self.send_history.truncate(100);
-        self.send_cursor = -1;
     }
 
     fn history_step(&mut self, delta: i32) {
@@ -1132,9 +1321,8 @@ impl App {
 
             let text = match tab {
                 Some(tab) if !tab.profile.port_name.is_empty() => format!(
-                    "{} @ {}{}",
-                    tab.profile.port_name,
-                    tab.profile.baud_rate,
+                    "{}{}",
+                    status_target(&tab.profile),
                     if connected { "" } else { "（已断开）" }
                 ),
                 _ => "未连接".to_string(),
@@ -1159,7 +1347,7 @@ impl App {
             );
             let (rx, tx) = tab
                 .and_then(|tab| tab.session.as_ref())
-                .map(|session| (session.counters.rx(), session.counters.tx()))
+                .map(|session| session.counters())
                 .unwrap_or((0, 0));
             ui.label(
                 RichText::new(format!(
@@ -1253,9 +1441,14 @@ impl eframe::App for App {
             tab.poll(ctx);
         }
 
+        let auth_open = self
+            .tabs
+            .get(self.active)
+            .is_some_and(|tab| tab.pending_ask.is_some());
         let dialog_open = self.dialog.open
             || self.settings_dialog.open
-            || self.macro_dialog.open;
+            || self.macro_dialog.open
+            || auth_open;
         let search_pressed = shortcut_pressed(
             ctx,
             &self.settings.shortcut_search,
@@ -1418,9 +1611,7 @@ impl eframe::App for App {
                     }
                 } else {
                     let index = self.active;
-                    let modal_open = self.dialog.open
-                        || self.settings_dialog.open
-                        || self.macro_dialog.open;
+                    let modal_open = dialog_open;
                     let record_root = self.record_dir();
                     let tab = &mut self.tabs[index];
                     let log_dir = tab.session.as_ref().map(|session| {
@@ -1461,6 +1652,13 @@ impl eframe::App for App {
                     };
                     let input = tab.terminal.show(ui, &view);
                     tab.send(&input);
+                    let (columns, lines) = tab.terminal.term_size();
+                    if tab.last_pty_size != Some((columns, lines)) {
+                        tab.last_pty_size = Some((columns, lines));
+                        if let Some(session) = tab.session.as_mut() {
+                            session.resize(columns, lines);
+                        }
+                    }
                 }
             });
 
@@ -1480,6 +1678,8 @@ impl eframe::App for App {
             self.save_macro(item);
         }
 
+        self.show_auth(ctx);
+
         if let Some(changed_at) = self.settings_dirty {
             let delay = Duration::from_millis(300);
             if changed_at.elapsed() >= delay {
@@ -1493,6 +1693,22 @@ impl eframe::App for App {
 }
 
 impl App {
+    fn show_auth(&mut self, ctx: &egui::Context) {
+        let Some(tab) = self.tabs.get_mut(self.active) else {
+            return;
+        };
+        let Some(ask) = tab.pending_ask.as_ref() else {
+            return;
+        };
+        let Some(reply) = tab.auth.show(ctx, ask) else {
+            return;
+        };
+        let Some(ask) = tab.pending_ask.take() else {
+            return;
+        };
+        reply_ask(ask, reply);
+    }
+
     fn apply_settings_actions(
         &mut self,
         actions: settings_dialog::Actions,
@@ -1558,6 +1774,24 @@ fn normalize_font_family(value: &mut String) {
     match value.as_str() {
         "maple" => value.clear(),
         "system" => *value = "Consolas".to_string(),
+        _ => {}
+    }
+}
+
+fn reply_ask(ask: shell_core::Ask, reply: auth_dialog::Reply) {
+    use auth_dialog::Reply;
+    use shell_core::Ask;
+
+    match (ask, reply) {
+        (Ask::HostKey { reply: tx, .. }, Reply::HostKey(value)) => {
+            let _ = tx.send(value);
+        }
+        (Ask::Passphrase { reply: tx, .. }, Reply::Passphrase(Some(value))) => {
+            let _ = tx.send(value);
+        }
+        (Ask::Password { reply: tx, .. }, Reply::Password(Some(value))) => {
+            let _ = tx.send(value);
+        }
         _ => {}
     }
 }
@@ -1883,6 +2117,13 @@ fn profile_card(
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = 1.0;
                 ui.horizontal(|ui| {
+                    let (badge, badge_color) = kind_badge(profile);
+                    ui.label(
+                        RichText::new(badge)
+                            .size(9.0)
+                            .monospace()
+                            .color(badge_color),
+                    );
                     let name = ui.add(
                         egui::Label::new(
                             RichText::new(if profile.name.is_empty() {
@@ -1923,21 +2164,10 @@ fn profile_card(
                 });
                 let details = ui.add(
                     egui::Label::new(
-                        RichText::new(format!(
-                            "{} · {} · {}{}{}",
-                            if profile.port_name.is_empty() {
-                                "未选择端口"
-                            } else {
-                                profile.port_name.as_str()
-                            },
-                            profile.baud_rate,
-                            profile.data_bits,
-                            parity_letter(&profile.parity),
-                            profile.stop_bits
-                        ))
-                        .size(11.0)
-                        .monospace()
-                        .color(theme::text_faint()),
+                        RichText::new(profile_subtitle(profile))
+                            .size(11.0)
+                            .monospace()
+                            .color(theme::text_faint()),
                     )
                     .truncate()
                     .sense(egui::Sense::click()),
@@ -2218,6 +2448,76 @@ fn toolbar_toggle(ui: &mut egui::Ui, on: bool, label: &str) -> bool {
             .corner_radius(4.0),
     )
     .clicked()
+}
+
+fn serial_event(event: SessionEvent) -> BackendEvent {
+    match event {
+        SessionEvent::Data { text } => BackendEvent::Data(text),
+        SessionEvent::Closed { message, error } => {
+            BackendEvent::Closed { message, error }
+        }
+    }
+}
+
+fn shell_event(event: ShellEvent) -> BackendEvent {
+    match event {
+        ShellEvent::Data { text } => BackendEvent::Data(text),
+        ShellEvent::Closed { message, error } => {
+            BackendEvent::Closed { message, error }
+        }
+        ShellEvent::Ask(ask) => BackendEvent::Ask(ask),
+    }
+}
+
+fn shell_label(profile: &Profile) -> String {
+    let options = profile.shell.clone().unwrap_or_default();
+    match options.program.as_str() {
+        "powershell" => "Windows PowerShell".into(),
+        "wsl" => {
+            let distro = options.distro.trim();
+            if distro.is_empty() {
+                "WSL".into()
+            } else {
+                format!("WSL {distro}")
+            }
+        }
+        _ => "PowerShell 7".into(),
+    }
+}
+
+fn status_target(profile: &Profile) -> String {
+    match profile.kind.as_str() {
+        "shell" => format!("本地终端 · {}", shell_label(profile)),
+        "ssh" => format!("SSH · {}", profile.port_name),
+        _ => format!("{} @ {}", profile.port_name, profile.baud_rate),
+    }
+}
+
+fn profile_subtitle(profile: &Profile) -> String {
+    match profile.kind.as_str() {
+        "shell" => format!("本地终端 · {}", shell_label(profile)),
+        "ssh" => format!("SSH · {}", profile.port_name),
+        _ => format!(
+            "{} · {} · {}{}{}",
+            if profile.port_name.is_empty() {
+                "未选择端口"
+            } else {
+                profile.port_name.as_str()
+            },
+            profile.baud_rate,
+            profile.data_bits,
+            parity_letter(&profile.parity),
+            profile.stop_bits
+        ),
+    }
+}
+
+fn kind_badge(profile: &Profile) -> (&'static str, egui::Color32) {
+    match profile.kind.as_str() {
+        "shell" => ("SH", theme::amber()),
+        "ssh" => ("SSH", theme::sky()),
+        _ => ("COM", theme::accent()),
+    }
 }
 
 fn parity_letter(value: &str) -> &'static str {

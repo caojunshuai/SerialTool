@@ -2,12 +2,47 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
+fn default_kind() -> String {
+    "serial".into()
+}
+
+/// SSH 连接参数；`host` 可以是主机名，也可以是 `~/.ssh/config` 里的别名。
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SshOptions {
+    pub host: String,
+    /// 0 表示使用 22 或 ssh config 里的端口
+    pub port: u16,
+    /// 空表示当前用户
+    pub user: String,
+    /// 空表示自动查找
+    pub identity_file: String,
+}
+
+/// 本地 shell 启动参数。
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ShellOptions {
+    /// pwsh | powershell | wsl
+    pub program: String,
+    /// 仅 wsl 使用，空表示默认发行版
+    pub distro: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Profile {
     pub id: String,
     pub name: String,
+    /// serial（默认）| ssh | shell
+    #[serde(default = "default_kind")]
+    pub kind: String,
+    /// 目标标识：串口名 / user@host / pwsh、powershell、wsl:<发行版>
     pub port_name: String,
+    #[serde(default)]
+    pub ssh: Option<SshOptions>,
+    #[serde(default)]
+    pub shell: Option<ShellOptions>,
     pub baud_rate: u32,
     pub data_bits: u8,
     pub stop_bits: String,
@@ -32,7 +67,10 @@ impl Default for Profile {
         Self {
             id: String::new(),
             name: String::new(),
+            kind: default_kind(),
             port_name: String::new(),
+            ssh: None,
+            shell: None,
             baud_rate: 115_200,
             data_bits: 8,
             stop_bits: "1".into(),
@@ -205,5 +243,67 @@ mod tests {
         value.as_object_mut().unwrap().remove("encoding");
         let profile: Profile = serde_json::from_value(value).unwrap();
         assert_eq!(profile.encoding, "utf8");
+    }
+
+    #[test]
+    fn old_profile_without_kind_parses_as_serial() {
+        let value = serde_json::json!({
+            "id": "p1",
+            "name": "设备",
+            "portName": "COM6",
+            "baudRate": 115200,
+            "dataBits": 8,
+            "stopBits": "1",
+            "parity": "none",
+            "flowControl": "none",
+            "dtr": false,
+            "rts": false
+        });
+        let profile: Profile = serde_json::from_value(value).unwrap();
+        assert_eq!(profile.kind, "serial");
+        assert!(profile.ssh.is_none());
+        assert!(profile.shell.is_none());
+    }
+
+    #[test]
+    fn profile_roundtrip_keeps_ssh_options() {
+        let profile = Profile {
+            kind: "ssh".into(),
+            port_name: "root@10.0.0.5".into(),
+            ssh: Some(SshOptions {
+                host: "10.0.0.5".into(),
+                port: 2222,
+                user: "root".into(),
+                identity_file: "C:/Users/me/.ssh/id_ed25519".into(),
+            }),
+            ..Profile::default()
+        };
+        let json = serde_json::to_string(&profile).unwrap();
+        assert!(json.contains("\"kind\":\"ssh\""));
+        assert!(json.contains("\"identityFile\""));
+        let back: Profile = serde_json::from_str(&json).unwrap();
+        let ssh = back.ssh.expect("ssh options missing");
+        assert_eq!(ssh.host, "10.0.0.5");
+        assert_eq!(ssh.port, 2222);
+        assert_eq!(ssh.user, "root");
+    }
+
+    #[test]
+    fn profile_roundtrip_keeps_shell_options() {
+        let profile = Profile {
+            kind: "shell".into(),
+            port_name: "wsl:Ubuntu".into(),
+            shell: Some(ShellOptions {
+                program: "wsl".into(),
+                distro: "Ubuntu".into(),
+            }),
+            ..Profile::default()
+        };
+        let json = serde_json::to_string(&profile).unwrap();
+        assert!(json.contains("\"distro\":\"Ubuntu\""));
+        let back: Profile = serde_json::from_str(&json).unwrap();
+        let shell = back.shell.expect("shell options missing");
+        assert_eq!(shell.program, "wsl");
+        assert_eq!(shell.distro, "Ubuntu");
     }
 }

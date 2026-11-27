@@ -2,7 +2,7 @@
 
 - 日期：2026-11-27
 - 分支：`feat/ssh-shell`
-- 状态：待实施
+- 状态：已实施
 
 ## 1. 目标
 
@@ -179,7 +179,7 @@ enum Cmd {
 连接流程：
 
 1. 解析目标：显式 `host / port / user` 优先；`host` 命中 `~/.ssh/config` 别名时补齐未填字段；端口默认 22，用户默认当前用户。
-2. `tokio::time::timeout(15s, russh::client::connect(...))`，超时与拒绝分别给出中文提示。
+2. `tokio::time::timeout(15s, tokio::net::TcpStream::connect(...))`，随后 `russh::client::connect_stream`；超时只覆盖建连，不覆盖主机密钥确认。超时与拒绝分别给出中文提示。
 3. 握手时 `Handler::check_server_key` 比对 `%USERPROFILE%\.ssh\known_hosts`：
    - 未知主机：发送 `Ask::HostKey { changed: false }`，用户确认后写入 known_hosts
    - 已记录但密钥变化：发送 `Ask::HostKey { changed: true }`，UI 只显示错误、不提供继续按钮，连接失败
@@ -358,18 +358,18 @@ pub fn term_size(&self) -> (u16, u16);
 | known_hosts 哈希条目匹配 | 部分用户主机校验失败 | 优先用 `russh::keys` 内置校验；单测覆盖两种格式 |
 | WSL 输出编码为 UTF-16LE | 发行版列表乱码 | 按 UTF-16 解码，过滤 BOM 与空行 |
 | 子进程残留 | 关闭标签后仍有 ssh/wsl 进程 | Job Object + `KILL_ON_JOB_CLOSE` |
-| 依赖体积与编译时间 | exe 增大、首次构建变慢 | russh 默认特性、tokio 只开所需 feature；预期 exe 增 2–4MB |
+| 依赖体积与编译时间 | exe 增大、首次构建变慢 | russh ring + rsa 特性、tokio 只开所需 feature；预期 exe 增 2–4MB |
 | ConPTY 不可用 | 老系统无法开本地终端 | 项目目标为 Windows 11，检测失败时给出明确错误 |
 
 ## 14. 依赖
 
 | crate | 版本 | 用途 |
 | --- | --- | --- |
-| russh | 0.65.4 | SSH |
+| russh | 0.65.4（ring 后端） | SSH |
 | tokio | 1.54 | 异步运行时（`rt`、`net`、`time`、`sync`、`macros`） |
 | ssh2-config | 0.9.0 | `~/.ssh/config` 解析 |
 | portable-pty | 0.9.0 | ConPTY |
 | dirs | 7 | 用户主目录 |
 | windows-sys | 0.61 | Job Object 与进程句柄（`Win32_System_JobObjects`） |
 
-本机 Rust 1.97.1，满足所有依赖的 MSRV。
+本机 Rust 1.96.0，满足所有依赖的 MSRV。
