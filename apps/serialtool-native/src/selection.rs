@@ -115,7 +115,7 @@ impl HistorySelection {
 
     pub fn word_at(history: &HistoryBuffer, pos: TextPos) -> Option<Self> {
         let line = history.get(pos.seq)?;
-        let (start, end) = word_bounds(&line.text, pos.offset)?;
+        let (start, end) = word_bounds(line.text, pos.offset)?;
         Some(Self {
             anchor: TextPos::new(pos.seq, start),
             focus: TextPos::new(pos.seq, end),
@@ -178,17 +178,11 @@ fn word_bounds(text: &str, offset: usize) -> Option<(usize, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::history::HistoryLine;
 
     fn history(lines: &[&str]) -> HistoryBuffer {
         let mut buffer = HistoryBuffer::new(100);
         for text in lines {
-            buffer.push(HistoryLine {
-                text: (*text).into(),
-                spans: Box::new([]),
-                epoch_ms: 0,
-                cells_width: 0,
-            });
+            buffer.push_line(text, Vec::new(), 0, 0);
         }
         buffer
     }
@@ -231,12 +225,7 @@ mod tests {
     fn clamps_dropped_lines() {
         let mut history = HistoryBuffer::new(2);
         for text in ["a", "b", "c"] {
-            history.push(HistoryLine {
-                text: text.into(),
-                spans: Box::new([]),
-                epoch_ms: 0,
-                cells_width: 0,
-            });
+            history.push_line(text, Vec::new(), 0, 0);
         }
         let text = selection((0, 0), (2, 1)).text(&history);
         assert_eq!(text, "b\nc");

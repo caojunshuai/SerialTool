@@ -92,17 +92,11 @@ pub fn live_stamps(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::history::HistoryLine;
 
     fn history(lines: &[(u32, i64)]) -> HistoryBuffer {
         let mut buffer = HistoryBuffer::new(100);
         for (width, epoch) in lines {
-            buffer.push(HistoryLine {
-                text: "x".into(),
-                spans: Box::new([]),
-                epoch_ms: *epoch,
-                cells_width: *width,
-            });
+            buffer.push_line("x", Vec::new(), *epoch, *width);
         }
         buffer
     }

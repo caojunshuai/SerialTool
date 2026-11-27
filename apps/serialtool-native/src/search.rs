@@ -315,7 +315,7 @@ fn scan_into(
         let Some(line) = history.get(seq) else {
             continue;
         };
-        for (start, end) in pattern.ranges(&line.text) {
+        for (start, end) in pattern.ranges(line.text) {
             if matches.len() >= MAX_MATCHES {
                 return true;
             }
@@ -364,17 +364,11 @@ fn chars_equal(left: char, right: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::history::HistoryLine;
 
     fn history(lines: &[&str]) -> HistoryBuffer {
         let mut buffer = HistoryBuffer::new(1000);
         for text in lines {
-            buffer.push(HistoryLine {
-                text: (*text).into(),
-                spans: Box::new([]),
-                epoch_ms: 0,
-                cells_width: 0,
-            });
+            buffer.push_line(text, Vec::new(), 0, 0);
         }
         buffer
     }
@@ -436,12 +430,7 @@ mod tests {
     fn caps_result_count() {
         let mut buffer = HistoryBuffer::new(MAX_MATCHES + 10);
         for _ in 0..=MAX_MATCHES {
-            buffer.push(HistoryLine {
-                text: "x".into(),
-                spans: Box::new([]),
-                epoch_ms: 0,
-                cells_width: 1,
-            });
+            buffer.push_line("x", Vec::new(), 0, 1);
         }
         let (matches, truncated) = find_matches(&buffer, "x", false, false);
         assert!(truncated);
@@ -502,12 +491,7 @@ mod tests {
         assert_eq!(search.current_index(), Some(1));
         assert!(!search.out_of_date(&buffer));
 
-        buffer.push(HistoryLine {
-            text: "hit".into(),
-            spans: Box::new([]),
-            epoch_ms: 0,
-            cells_width: 3,
-        });
+        buffer.push_line("hit", Vec::new(), 0, 3);
         assert!(search.out_of_date(&buffer));
         search.refresh_keep(&buffer);
         assert_eq!(search.current_index(), Some(1));
@@ -519,12 +503,7 @@ mod tests {
     fn trims_matches_for_dropped_lines() {
         let mut buffer = HistoryBuffer::new(10);
         for _ in 0..3 {
-            buffer.push(HistoryLine {
-                text: "hit".into(),
-                spans: Box::new([]),
-                epoch_ms: 0,
-                cells_width: 3,
-            });
+            buffer.push_line("hit", Vec::new(), 0, 3);
         }
         let mut search = SearchState::new();
         search.query = "hit".into();
@@ -563,12 +542,7 @@ mod tests {
         search.refresh(&buffer, u64::MAX);
         assert_eq!(search.matches.len(), 1);
 
-        buffer.push(HistoryLine {
-            text: "another hit".into(),
-            spans: Box::new([]),
-            epoch_ms: 0,
-            cells_width: 11,
-        });
+        buffer.push_line("another hit", Vec::new(), 0, 11);
         assert!(search.out_of_date(&buffer));
         search.refresh_keep(&buffer);
         assert_eq!(search.matches.len(), 2);

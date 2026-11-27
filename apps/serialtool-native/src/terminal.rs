@@ -20,7 +20,7 @@ use eframe::egui::{
 };
 
 use crate::highlight::{Highlighter, Span};
-use crate::history::{HistoryBuffer, HistoryLine, HistoryRecorder, Style};
+use crate::history::{HistoryBuffer, HistoryRecorder, LineView, Style};
 use crate::palette::{
     ansi_color, bg, cursor_color, fg, scrollbar_thumb, scrollbar_track,
 };
@@ -518,7 +518,7 @@ fn draw_history(
             } else {
                 match_bg()
             };
-            paint_byte_range(&painter, row, &line.text, item.start, item.end, color);
+            paint_byte_range(&painter, row, line.text, item.start, item.end, color);
         }
     }
 
@@ -535,7 +535,7 @@ fn draw_history(
                 paint_byte_range(
                     &painter,
                     row,
-                    &line.text,
+                    line.text,
                     start,
                     end,
                     selection_bg(),
@@ -618,7 +618,7 @@ fn char_to_byte(text: &str, index: usize) -> usize {
 
 fn layout_history_line(
     ui: &egui::Ui,
-    line: &HistoryLine,
+    line: LineView<'_>,
     metrics: &Metrics,
     width: f32,
     highlighter: Option<&Highlighter>,
@@ -681,7 +681,7 @@ fn layout_history_line(
 
 fn append_ansi_sections(
     job: &mut LayoutJob,
-    line: &HistoryLine,
+    line: LineView<'_>,
     metrics: &Metrics,
 ) {
     let mut position = 0;
@@ -1528,10 +1528,7 @@ impl TerminalView {
             pos.x - row.origin.x,
             pos.y - row.origin.y,
         ));
-        Some(TextPos::new(
-            row.seq,
-            char_to_byte(&line.text, cursor.index),
-        ))
+        Some(TextPos::new(row.seq, char_to_byte(line.text, cursor.index)))
     }
 
     fn draw_scrollbar(&mut self, ui: &egui::Ui, rect: Rect, hit: Rect) {
