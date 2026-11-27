@@ -14,6 +14,7 @@ serial-core = { path = "../../crates/serial-core" }
 shell-core = { path = "../../crates/shell-core" }
 unicode-width = "0.2"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
+zstd = "0.14"
 rfd = { version = "0.18.0", default-features = false }
 
 [profile.release]

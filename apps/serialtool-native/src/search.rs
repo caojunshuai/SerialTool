@@ -315,7 +315,7 @@ fn scan_into(
         let Some(line) = history.get(seq) else {
             continue;
         };
-        for (start, end) in pattern.ranges(line.text) {
+        for (start, end) in pattern.ranges(line.text()) {
             if matches.len() >= MAX_MATCHES {
                 return true;
             }
@@ -556,5 +556,19 @@ mod tests {
         let (matches, truncated) = find_matches(&history, "(", false, true);
         assert!(matches.is_empty());
         assert!(!truncated);
+    }
+
+    #[test]
+    fn searches_packed_chunks() {
+        let mut buffer = HistoryBuffer::new(1_000);
+        for index in 0..1_000 {
+            let marker = if index == 0 { "needle-" } else { "" };
+            let text = format!("{index:04}-{marker}{}", "x".repeat(600));
+            buffer.push_line(&text, Vec::new(), 0, 604);
+        }
+        while buffer.pack_one() {}
+        let (matches, _) = find_matches(&buffer, "needle", false, false);
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].seq, 0);
     }
 }

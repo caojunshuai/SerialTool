@@ -518,7 +518,7 @@ fn draw_history(
             } else {
                 match_bg()
             };
-            paint_byte_range(&painter, row, line.text, item.start, item.end, color);
+            paint_byte_range(&painter, row, line.text(), item.start, item.end, color);
         }
     }
 
@@ -535,7 +535,7 @@ fn draw_history(
                 paint_byte_range(
                     &painter,
                     row,
-                    line.text,
+                    line.text(),
                     start,
                     end,
                     selection_bg(),
@@ -625,20 +625,20 @@ fn layout_history_line(
 ) -> Arc<egui::Galley> {
     let mut job = LayoutJob::default();
     job.wrap.max_width = width;
-    if line.text.is_empty() {
+    if line.text().is_empty() {
         job.append(" ", 0.0, base_format(metrics));
         return ui.fonts(|fonts| fonts.layout_job(job));
     }
 
     let highlights = highlighter
-        .map(|highlighter| highlighter.spans(&line.text))
+        .map(|highlighter| highlighter.spans(line.text()))
         .unwrap_or_default();
     if highlights.is_empty() {
         append_ansi_sections(&mut job, line, metrics);
         return ui.fonts(|fonts| fonts.layout_job(job));
     }
 
-    let length = line.text.len();
+    let length = line.text().len();
     let mut boundaries = vec![0, length];
     for span in line.spans.iter() {
         boundaries.push(span.start.min(length));
@@ -649,7 +649,7 @@ fn layout_history_line(
         boundaries.push(span.end.min(length));
     }
     boundaries.retain(|position| {
-        *position <= length && line.text.is_char_boundary(*position)
+        *position <= length && line.text().is_char_boundary(*position)
     });
     boundaries.sort_unstable();
     boundaries.dedup();
@@ -671,7 +671,7 @@ fn layout_history_line(
             .find(|span| span.start <= start && start < span.end)
             .copied();
         job.append(
-            &line.text[start..end],
+            &line.text()[start..end],
             0.0,
             span_format_highlight(style, highlight, metrics),
         );
@@ -686,24 +686,24 @@ fn append_ansi_sections(
 ) {
     let mut position = 0;
     for span in line.spans.iter() {
-        if span.start > position && span.start <= line.text.len() {
+        if span.start > position && span.start <= line.text().len() {
             job.append(
-                &line.text[position..span.start],
+                &line.text()[position..span.start],
                 0.0,
                 base_format(metrics),
             );
         }
-        if span.end > span.start && span.end <= line.text.len() {
+        if span.end > span.start && span.end <= line.text().len() {
             job.append(
-                &line.text[span.start..span.end],
+                &line.text()[span.start..span.end],
                 0.0,
                 span_format(span.style, metrics),
             );
         }
         position = position.max(span.end);
     }
-    if position < line.text.len() {
-        job.append(&line.text[position..], 0.0, base_format(metrics));
+    if position < line.text().len() {
+        job.append(&line.text()[position..], 0.0, base_format(metrics));
     }
 }
 
@@ -969,6 +969,9 @@ impl TerminalView {
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, view: &View<'_>) -> Vec<u8> {
+        if self.recorder.maintain() {
+            ui.ctx().request_repaint();
+        }
         let available = ui.available_size();
         if available.x < 20.0 || available.y < 20.0 {
             return Vec::new();
@@ -1457,7 +1460,7 @@ impl TerminalView {
     fn select_all(&mut self) {
         let history = self.recorder.history();
         if let Some(last) = history.last_seq() {
-            let end = history.get(last).map_or(0, |line| line.text.len());
+            let end = history.get(last).map_or(0, |line| line.text().len());
             let first = history.first_seq();
             let mut selection = HistorySelection::new(TextPos::new(first, 0));
             selection.set_focus(TextPos::new(last, end));
@@ -1521,14 +1524,14 @@ impl TerminalView {
                 .unwrap_or(first)
         };
         let line = self.recorder.history().get(row.seq)?;
-        if line.text.is_empty() {
+        if line.text().is_empty() {
             return Some(TextPos::new(row.seq, 0));
         }
         let cursor = row.galley.cursor_from_pos(Vec2::new(
             pos.x - row.origin.x,
             pos.y - row.origin.y,
         ));
-        Some(TextPos::new(row.seq, char_to_byte(line.text, cursor.index)))
+        Some(TextPos::new(row.seq, char_to_byte(line.text(), cursor.index)))
     }
 
     fn draw_scrollbar(&mut self, ui: &egui::Ui, rect: Rect, hit: Rect) {

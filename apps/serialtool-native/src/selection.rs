@@ -52,7 +52,7 @@ impl HistorySelection {
             return None;
         }
         let line = history.get(seq)?;
-        let len = line.text.len();
+        let len = line.text().len();
         let from = if seq == start.seq {
             start.offset.min(len)
         } else {
@@ -90,7 +90,7 @@ impl HistorySelection {
             let Some(line) = history.get(seq) else {
                 continue;
             };
-            let len = line.text.len();
+            let len = line.text().len();
             let a = if seq == from {
                 start.offset.min(len)
             } else {
@@ -108,14 +108,14 @@ impl HistorySelection {
                 out.push('\n');
             }
             first_line = false;
-            out.push_str(line.text[a..b].trim_end_matches(' '));
+            out.push_str(line.text()[a..b].trim_end_matches(' '));
         }
         out
     }
 
     pub fn word_at(history: &HistoryBuffer, pos: TextPos) -> Option<Self> {
         let line = history.get(pos.seq)?;
-        let (start, end) = word_bounds(line.text, pos.offset)?;
+        let (start, end) = word_bounds(line.text(), pos.offset)?;
         Some(Self {
             anchor: TextPos::new(pos.seq, start),
             focus: TextPos::new(pos.seq, end),
@@ -126,7 +126,7 @@ impl HistorySelection {
         let line = history.get(pos.seq)?;
         Some(Self {
             anchor: TextPos::new(pos.seq, 0),
-            focus: TextPos::new(pos.seq, line.text.len()),
+            focus: TextPos::new(pos.seq, line.text().len()),
         })
     }
 }

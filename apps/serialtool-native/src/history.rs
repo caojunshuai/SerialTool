@@ -4,7 +4,9 @@
 //! 裁剪最旧行时整块释放，不产生逐行堆分配。
 //! 解析在正常屏进行；备屏（TUI）输出不进入历史。
 
+use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use alacritty_terminal::vte::{Params, Parser, Perform};
 use eframe::egui::Color32;
@@ -21,6 +23,10 @@ const TEXT_CHUNK_BYTES: usize = 256 * 1024;
 const SPAN_CHUNK_SPANS: usize = 8 * 1024;
 /// 行不引用任何块（空行或无样式段）
 const NO_CHUNK: u32 = u32::MAX;
+/// 历史文本块压缩级别
+const ZSTD_LEVEL: i32 = 3;
+/// 解压块缓存上限
+const CACHE_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Style {
@@ -102,20 +108,93 @@ struct HistoryLine {
     epoch_ms: i64,
 }
 
-/// 历史行的只读视图，借用 arena 中的文本与样式段。
-#[derive(Clone, Copy, Debug)]
+/// 行文本：明文块直接借用；压缩块解压后由 Arc 共享，可脱离 HistoryBuffer 存活。
+#[derive(Clone, Debug)]
+pub enum LineText<'a> {
+    Borrowed(&'a str),
+    Shared { data: Arc<str>, start: usize, end: usize },
+}
+
+impl LineText<'_> {
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Borrowed(text) => text,
+            Self::Shared { data, start, end } => data.get(*start..*end).unwrap_or(""),
+        }
+    }
+}
+
+/// 历史行的只读视图，借用 arena 中的样式段。
+#[derive(Clone, Debug)]
 pub struct LineView<'a> {
-    pub text: &'a str,
+    text: LineText<'a>,
     pub spans: &'a [StyleSpan],
     pub epoch_ms: i64,
     pub cells_width: u32,
 }
 
+impl LineView<'_> {
+    pub fn text(&self) -> &str {
+        self.text.as_str()
+    }
+}
+
+#[derive(Debug)]
+enum TextData {
+    Plain(String),
+    Packed(Vec<u8>),
+}
+
 #[derive(Debug)]
 struct TextChunk {
-    data: String,
+    data: TextData,
+    /// Packed 时解压后的字节数
+    plain_len: usize,
     /// 仍在引用本块的行数，归零时整块释放
     live: u32,
+    /// 已尝试过压缩；不可压缩的块不再重复尝试
+    pack_tried: bool,
+}
+
+/// 解压块的 LRU 缓存；块释放或槽位复用时按 id 失效。
+#[derive(Debug, Default)]
+struct ChunkCache {
+    entries: VecDeque<(u32, Arc<str>)>,
+    bytes: usize,
+}
+
+impl ChunkCache {
+    fn get(&mut self, id: u32) -> Option<Arc<str>> {
+        let index = self.entries.iter().position(|(key, _)| *key == id)?;
+        let entry = self.entries.remove(index)?;
+        let data = entry.1.clone();
+        self.entries.push_back(entry);
+        Some(data)
+    }
+
+    fn insert(&mut self, id: u32, data: Arc<str>) {
+        self.remove(id);
+        self.bytes += data.len();
+        self.entries.push_back((id, data));
+        while self.bytes > CACHE_BYTES && self.entries.len() > 1 {
+            if let Some((_, old)) = self.entries.pop_front() {
+                self.bytes = self.bytes.saturating_sub(old.len());
+            }
+        }
+    }
+
+    fn remove(&mut self, id: u32) {
+        if let Some(index) = self.entries.iter().position(|(key, _)| *key == id) {
+            if let Some((_, old)) = self.entries.remove(index) {
+                self.bytes = self.bytes.saturating_sub(old.len());
+            }
+        }
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.bytes = 0;
+    }
 }
 
 #[derive(Debug)]
@@ -136,6 +215,7 @@ pub struct HistoryBuffer {
     span_chunks: Vec<Option<SpanChunk>>,
     free_spans: Vec<u32>,
     active_spans: Option<u32>,
+    cache: RefCell<ChunkCache>,
 }
 
 impl HistoryBuffer {
@@ -150,6 +230,7 @@ impl HistoryBuffer {
             span_chunks: Vec::new(),
             free_spans: Vec::new(),
             active_spans: None,
+            cache: RefCell::new(ChunkCache::default()),
         }
     }
 
@@ -179,16 +260,26 @@ impl HistoryBuffer {
         }
         let line = self.lines.get((seq - self.front_seq) as usize)?;
         let text = if line.len == 0 {
-            ""
+            LineText::Borrowed("")
         } else {
-            self.text_chunks
+            let start = line.offset as usize;
+            let end = start + line.len as usize;
+            match self
+                .text_chunks
                 .get(line.chunk as usize)
                 .and_then(Option::as_ref)
-                .and_then(|chunk| {
-                    let start = line.offset as usize;
-                    chunk.data.get(start..start + line.len as usize)
-                })
-                .unwrap_or("")
+                .map(|chunk| &chunk.data)
+            {
+                Some(TextData::Plain(data)) => {
+                    LineText::Borrowed(data.get(start..end).unwrap_or(""))
+                }
+                Some(TextData::Packed(_)) => LineText::Shared {
+                    data: self.decompressed(line.chunk).unwrap_or_else(|| Arc::from("")),
+                    start,
+                    end,
+                },
+                None => LineText::Borrowed(""),
+            }
         };
         let spans: &[StyleSpan] = if line.span_len == 0 {
             &[]
@@ -236,6 +327,55 @@ impl HistoryBuffer {
         seq
     }
 
+    /// 压缩一个已封口的文本块；每次调用最多处理一块，避免卡住 UI。
+    pub(crate) fn pack_one(&mut self) -> bool {
+        for index in 0..self.text_chunks.len() {
+            if self.active_text == Some(index as u32) {
+                continue;
+            }
+            let Some(chunk) = self.text_chunks[index].as_mut() else {
+                continue;
+            };
+            if chunk.pack_tried {
+                continue;
+            }
+            chunk.pack_tried = true;
+            let TextData::Plain(data) = &chunk.data else {
+                continue;
+            };
+            let plain_len = data.len();
+            if plain_len == 0 {
+                continue;
+            }
+            let Ok(compressed) = zstd::bulk::compress(data.as_bytes(), ZSTD_LEVEL) else {
+                return true;
+            };
+            // 压不小就保持明文，避免反占更多内存
+            if compressed.len() + 64 >= plain_len {
+                return true;
+            }
+            chunk.data = TextData::Packed(compressed);
+            chunk.plain_len = plain_len;
+            return true;
+        }
+        false
+    }
+
+    fn decompressed(&self, id: u32) -> Option<Arc<str>> {
+        if let Some(data) = self.cache.borrow_mut().get(id) {
+            return Some(data);
+        }
+        let chunk = self.text_chunks.get(id as usize)?.as_ref()?;
+        let TextData::Packed(bytes) = &chunk.data else {
+            return None;
+        };
+        let plain = zstd::bulk::decompress(bytes, chunk.plain_len).ok()?;
+        let text = String::from_utf8(plain).ok()?;
+        let data: Arc<str> = Arc::from(text);
+        self.cache.borrow_mut().insert(id, data.clone());
+        Some(data)
+    }
+
     /// 调整上限；超出时丢最旧的行，序号继续递增。
     pub fn set_capacity(&mut self, cap: usize) {
         self.cap = cap.max(1);
@@ -258,6 +398,7 @@ impl HistoryBuffer {
         }
         self.active_text = None;
         self.active_spans = None;
+        self.cache.borrow_mut().clear();
     }
 
     fn trim_excess(&mut self) {
@@ -283,6 +424,7 @@ impl HistoryBuffer {
             if freed {
                 self.text_chunks[index] = None;
                 self.free_text.push(line.chunk);
+                self.cache.borrow_mut().remove(line.chunk);
                 if self.active_text == Some(line.chunk) {
                     self.active_text = None;
                 }
@@ -319,8 +461,14 @@ impl HistoryBuffer {
         let chunk = self.text_chunks[id as usize]
             .as_mut()
             .expect("文本块索引失效");
-        let offset = chunk.data.len();
-        chunk.data.push_str(text);
+        let offset = match &mut chunk.data {
+            TextData::Plain(data) => {
+                let offset = data.len();
+                data.push_str(text);
+                offset
+            }
+            TextData::Packed(_) => unreachable!("活动文本块不应被压缩"),
+        };
         chunk.live += 1;
         (id, offset as u32, needed as u32)
     }
@@ -329,13 +477,18 @@ impl HistoryBuffer {
         self.text_chunks
             .get(id as usize)
             .and_then(Option::as_ref)
-            .is_some_and(|chunk| chunk.data.len() + needed <= TEXT_CHUNK_BYTES)
+            .is_some_and(|chunk| match &chunk.data {
+                TextData::Plain(data) => data.len() + needed <= TEXT_CHUNK_BYTES,
+                TextData::Packed(_) => false,
+            })
     }
 
     fn new_text_chunk(&mut self, capacity: usize) -> u32 {
         let chunk = TextChunk {
-            data: String::with_capacity(capacity),
+            data: TextData::Plain(String::with_capacity(capacity)),
+            plain_len: 0,
             live: 0,
+            pack_tried: false,
         };
         let id = match self.free_text.pop() {
             Some(id) => {
@@ -347,6 +500,7 @@ impl HistoryBuffer {
                 (self.text_chunks.len() - 1) as u32
             }
         };
+        self.cache.borrow_mut().remove(id);
         self.active_text = Some(id);
         id
     }
@@ -413,6 +567,17 @@ impl HistoryRecorder {
     pub fn feed(&mut self, bytes: &[u8]) {
         let Self { parser, state } = self;
         parser.advance(state, bytes);
+        // 一次大批量可能封口多个块，限制每次最多压四块，其余交给后续帧
+        for _ in 0..4 {
+            if !state.history.pack_one() {
+                break;
+            }
+        }
+    }
+
+    /// 空闲帧继续压缩积压的块；返回 true 表示还有工作，调用方应再刷一帧。
+    pub fn maintain(&mut self) -> bool {
+        self.state.history.pack_one()
     }
 
     pub fn history(&self) -> &HistoryBuffer {
@@ -737,7 +902,7 @@ mod tests {
         let history = recorder.history();
         assert_eq!(history.len(), 1);
         let line = line_at(history, 0);
-        assert_eq!(line.text, "ERROR ok");
+        assert_eq!(line.text(), "ERROR ok");
         assert_eq!(line.spans.len(), 1);
         assert_eq!(line.spans[0].start, 0);
         assert_eq!(line.spans[0].end, 5);
@@ -756,21 +921,21 @@ mod tests {
     fn carriage_return_replaces_line() {
         let mut recorder = recorder();
         recorder.feed(b"abc\rxy\n");
-        assert_eq!(line_at(recorder.history(), 0).text, "xy");
+        assert_eq!(line_at(recorder.history(), 0).text(), "xy");
     }
 
     #[test]
     fn backspace_removes_previous_char() {
         let mut recorder = recorder();
         recorder.feed(b"ab\x08c\n");
-        assert_eq!(line_at(recorder.history(), 0).text, "ac");
+        assert_eq!(line_at(recorder.history(), 0).text(), "ac");
     }
 
     #[test]
     fn tabs_expand_to_eight_columns() {
         let mut recorder = recorder();
         recorder.feed(b"a\tb\n");
-        assert_eq!(line_at(recorder.history(), 0).text, "a       b");
+        assert_eq!(line_at(recorder.history(), 0).text(), "a       b");
     }
 
     #[test]
@@ -779,8 +944,8 @@ mod tests {
         recorder.feed(b"before\n\x1b[?1049hTUI\r\nline\x1b[?1049lafter\n");
         let history = recorder.history();
         assert_eq!(history.len(), 2);
-        assert_eq!(line_at(history, 0).text, "before");
-        assert_eq!(line_at(history, 1).text, "after");
+        assert_eq!(line_at(history, 0).text(), "before");
+        assert_eq!(line_at(history, 1).text(), "after");
     }
 
     #[test]
@@ -792,7 +957,7 @@ mod tests {
         assert_eq!(history.len(), 2);
         assert_eq!(history.first_seq(), 1);
         assert_eq!(history.last_seq(), Some(2));
-        assert_eq!(history.get(1).unwrap().text, "b");
+        assert_eq!(history.get(1).unwrap().text(), "b");
         assert!(history.get(0).is_none());
     }
 
@@ -824,7 +989,7 @@ mod tests {
         let mut recorder = recorder();
         recorder.feed(b"\n\n");
         assert_eq!(recorder.history().len(), 2);
-        assert!(line_at(recorder.history(), 0).text.is_empty());
+        assert!(line_at(recorder.history(), 0).text().is_empty());
     }
 
     #[test]
@@ -834,7 +999,7 @@ mod tests {
         let history = recorder.history();
         assert_eq!(history.len(), 1);
         let seq = history.last_seq().unwrap();
-        assert_eq!(line_at(history, seq).text, "three");
+        assert_eq!(line_at(history, seq).text(), "three");
     }
 
     #[test]
@@ -850,7 +1015,7 @@ mod tests {
     fn wide_chars_are_kept() {
         let mut recorder = recorder();
         recorder.feed("中文测试\n".as_bytes());
-        assert_eq!(line_at(recorder.history(), 0).text, "中文测试");
+        assert_eq!(line_at(recorder.history(), 0).text(), "中文测试");
     }
 
     #[test]
@@ -859,10 +1024,57 @@ mod tests {
     }
 
     #[test]
+    fn sealed_chunks_are_packed_and_restore_text() {
+        let mut history = HistoryBuffer::new(10_000);
+        let mut expected = Vec::new();
+        for index in 0..1_000 {
+            let text = format!("{index:04}-{}", "z".repeat(600));
+            expected.push(text.clone());
+            history.push_line(&text, Vec::new(), 0, 604);
+        }
+        assert!(history.pack_one());
+        assert!(history
+            .text_chunks
+            .iter()
+            .flatten()
+            .any(|chunk| matches!(chunk.data, TextData::Packed(_))));
+        for (index, text) in expected.iter().enumerate() {
+            assert_eq!(history.get(index as u64).unwrap().text(), text);
+        }
+    }
+
+    #[test]
+    fn packed_chunks_survive_cache_eviction() {
+        let mut history = HistoryBuffer::new(10_000);
+        for index in 0..1_000 {
+            let text = format!("{index:04}-{}", "q".repeat(600));
+            history.push_line(&text, Vec::new(), 0, 604);
+        }
+        while history.pack_one() {}
+        let first = history.get(0).unwrap().text().to_string();
+        history.cache.borrow_mut().clear();
+        assert_eq!(history.get(0).unwrap().text(), first);
+    }
+
+    #[test]
+    fn clear_drops_decompressed_cache() {
+        let mut history = HistoryBuffer::new(10_000);
+        for index in 0..1_000 {
+            let text = format!("{index:04}-{}", "c".repeat(600));
+            history.push_line(&text, Vec::new(), 0, 604);
+        }
+        while history.pack_one() {}
+        let _ = history.get(0).unwrap().text();
+        assert!(!history.cache.borrow().entries.is_empty());
+        history.clear();
+        assert!(history.cache.borrow().entries.is_empty());
+    }
+
+    #[test]
     fn empty_lines_take_no_text_chunk() {
         let mut history = HistoryBuffer::new(10);
         history.push_line("", Vec::new(), 0, 0);
-        assert_eq!(history.get(0).unwrap().text, "");
+        assert_eq!(history.get(0).unwrap().text(), "");
         assert!(history.text_chunks.is_empty());
     }
 
@@ -878,7 +1090,7 @@ mod tests {
         // 900 行 × 605 字节，跨过三个 256KB 文本块
         assert!(history.text_chunks.len() > 2);
         for (index, text) in expected.iter().enumerate() {
-            assert_eq!(history.get(index as u64).unwrap().text, text);
+            assert_eq!(history.get(index as u64).unwrap().text(), text);
         }
     }
 
@@ -903,7 +1115,7 @@ mod tests {
             .count();
         assert_eq!(live_after, 1);
         assert_eq!(
-            history.get(history.last_seq().unwrap()).unwrap().text,
+            history.get(history.last_seq().unwrap()).unwrap().text(),
             format!("0599-{}", "y".repeat(600))
         );
     }
@@ -931,7 +1143,7 @@ mod tests {
         }
         history.set_capacity(2);
         let line = history.get(history.last_seq().unwrap()).unwrap();
-        assert_eq!(line.text, "line 99");
+        assert_eq!(line.text(), "line 99");
         assert_eq!(line.spans.len(), 1);
         assert_eq!(line.spans[0].style.fg, ansi()[1]);
     }
