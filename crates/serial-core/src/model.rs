@@ -13,6 +13,9 @@ pub struct Profile {
     pub stop_bits: String,
     pub parity: String,
     pub flow_control: String,
+    /// 接收数据编码：utf8（默认）/ gbk
+    #[serde(default = "default_encoding")]
+    pub encoding: String,
     pub dtr: bool,
     pub rts: bool,
     /// 交互式终端：开启时键盘输入会发给设备；纯日志设备可关闭
@@ -35,6 +38,7 @@ impl Default for Profile {
             stop_bits: "1".into(),
             parity: "none".into(),
             flow_control: "none".into(),
+            encoding: "utf8".into(),
             dtr: false,
             rts: false,
             interactive: true,
@@ -85,6 +89,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_encoding() -> String {
+    "utf8".into()
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
@@ -92,11 +100,11 @@ pub struct Settings {
     /// 配色主题：dark / light / mixed
     pub theme: String,
     pub auto_copy: bool,
-    /// 会话录制内容：text（默认）/ raw / both
+    /// 保存日志内容：text（默认）/ raw / both
     pub log_mode: String,
     /// 文本日志每行是否带时间戳
     pub record_timestamps: bool,
-    /// 录制保存根目录；None / 空 = 启动目录下的 record/
+    /// 日志保存根目录；None / 空 = 启动目录下的 record/
     pub record_dir: Option<String>,
     pub font_size: u32,
     pub font_family: String,
@@ -188,5 +196,14 @@ mod tests {
         let back: Profile = serde_json::from_str(&json).unwrap();
         assert_eq!(back.name, "设备");
         assert_eq!(back.baud_rate, 115_200);
+        assert_eq!(back.encoding, "utf8");
+    }
+
+    #[test]
+    fn profile_without_encoding_defaults_to_utf8() {
+        let mut value = serde_json::to_value(Profile::default()).unwrap();
+        value.as_object_mut().unwrap().remove("encoding");
+        let profile: Profile = serde_json::from_value(value).unwrap();
+        assert_eq!(profile.encoding, "utf8");
     }
 }

@@ -19,7 +19,7 @@ pub struct SessionLogger {
     info: RecordingInfo,
 }
 
-/// 端口名做目录名：COM6 -> COM6，demo://live -> demo___live（旧版目录名保持不变）
+/// 端口名做目录名与文件名前缀：COM6 -> COM6，demo://live -> demo___live（旧版目录名保持不变）
 fn safe_component(value: &str) -> String {
     let cleaned: String = value
         .chars()
@@ -39,7 +39,7 @@ fn safe_component(value: &str) -> String {
 }
 
 impl SessionLogger {
-    /// 按端口聚合目录（<root>/COM6/），文件名用本次开始时间。
+    /// 按端口聚合目录（<root>/COM6/），文件名是「端口-开始时间」。
     /// mode: text / raw / both。
     pub fn create(
         root: &Path,
@@ -47,12 +47,13 @@ impl SessionLogger {
         mode: &str,
         timestamps: bool,
     ) -> std::io::Result<Self> {
-        let dir_path = root.join(safe_component(port));
+        let port = safe_component(port);
+        let dir_path = root.join(&port);
         std::fs::create_dir_all(&dir_path)?;
         let base = Local::now().format("%Y%m%d-%H%M%S").to_string();
         let want_text = mode != "raw";
         let want_raw = mode != "text";
-        let mut stem = base.clone();
+        let mut stem = format!("{port}-{base}");
         let mut suffix = 0u32;
         loop {
             let text_path = dir_path.join(format!("{stem}.log"));
@@ -61,7 +62,7 @@ impl SessionLogger {
                 (want_text && text_path.exists()) || (want_raw && raw_path.exists());
             if clash {
                 suffix += 1;
-                stem = format!("{base}-{suffix}");
+                stem = format!("{port}-{base}-{suffix}");
                 continue;
             }
             let mut logger = Self {
@@ -152,7 +153,15 @@ mod tests {
         let info = logger.info();
         assert!(info.dir.ends_with("COM6"));
         assert!(info.raw_path.is_none());
-        let content = std::fs::read_to_string(info.text_path.unwrap()).unwrap();
+        let text_path = info.text_path.unwrap();
+        let name = Path::new(&text_path)
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert!(name.starts_with("COM6-"), "文件名: {name}");
+        assert!(name.ends_with(".log"), "文件名: {name}");
+        let content = std::fs::read_to_string(&text_path).unwrap();
         assert_eq!(content, "2026-11-25 10:00:00.000 [1] INFO ok\n");
     }
 
@@ -175,7 +184,14 @@ mod tests {
         let logger = SessionLogger::create(&root, "demo://live", "both", false).unwrap();
         let info = logger.info();
         assert!(info.dir.ends_with("demo___live"));
-        assert!(info.text_path.is_some());
+        let text_path = info.text_path.unwrap();
+        assert!(
+            Path::new(&text_path)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("demo___live-")
+        );
         assert!(info.raw_path.is_some());
     }
 

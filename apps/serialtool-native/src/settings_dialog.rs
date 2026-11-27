@@ -1,4 +1,6 @@
-//! 设置弹窗：外观、终端、快捷键、高亮规则、会话录制。
+//! 设置弹窗：外观、终端、快捷键、高亮规则、日志保存。
+
+use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Color32, RichText, Stroke};
 use serial_core::{HighlightRule, Settings};
@@ -13,7 +15,7 @@ const SECTIONS: [(Section, &str); 5] = [
     (Section::Terminal, "终端"),
     (Section::Shortcuts, "快捷键"),
     (Section::Highlight, "高亮规则"),
-    (Section::Recording, "会话录制"),
+    (Section::Recording, "日志保存"),
 ];
 
 const DEFAULT_SEARCH_SHORTCUT: &str = "Ctrl+F";
@@ -25,7 +27,6 @@ const RIGHT_CLICK_MODES: [(&str, &str); 3] = [
     ("menu", "菜单"),
 ];
 const MAX_LINES: usize = 1_000_000;
-const DEFAULT_MAX_LINES: usize = 200_000;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Section {
@@ -61,6 +62,7 @@ pub struct SettingsDialog {
     rules: Vec<HighlightRule>,
     capture: Option<ShortcutTarget>,
     error: Option<String>,
+    default_record_dir: PathBuf,
 }
 
 impl SettingsDialog {
@@ -71,14 +73,16 @@ impl SettingsDialog {
             rules: Vec::new(),
             capture: None,
             error: None,
+            default_record_dir: PathBuf::new(),
         }
     }
 
-    pub fn open(&mut self, settings: &Settings) {
+    pub fn open(&mut self, settings: &Settings, default_record_dir: &Path) {
         self.rules = match settings.highlight_rules.as_deref() {
             Some(rules) => rules.to_vec(),
             None => highlight::default_rules(),
         };
+        self.default_record_dir = default_record_dir.to_path_buf();
         self.capture = None;
         self.error = None;
         self.open = true;
@@ -262,22 +266,35 @@ impl SettingsDialog {
                 .selected_text(font_family_text(&settings.font_family))
                 .width(240.0)
                 .show_ui(ui, |ui| {
-                    for (value, label) in [
-                        ("maple", "Maple Mono Normal NF CN（内置）"),
-                        ("system", "系统等宽（Consolas）"),
-                    ] {
-                        if ui
-                            .selectable_value(
-                                &mut settings.font_family,
-                                value.to_string(),
-                                label,
-                            )
-                            .changed()
-                        {
-                            actions.font_family = true;
-                            actions.save = true;
-                        }
-                    }
+                    egui::ScrollArea::vertical()
+                        .max_height(300.0)
+                        .show(ui, |ui| {
+                            ui.set_min_width(240.0);
+                            if ui
+                                .selectable_value(
+                                    &mut settings.font_family,
+                                    String::new(),
+                                    "默认",
+                                )
+                                .changed()
+                            {
+                                actions.font_family = true;
+                                actions.save = true;
+                            }
+                            for name in theme::system_fonts() {
+                                if ui
+                                    .selectable_value(
+                                        &mut settings.font_family,
+                                        name.clone(),
+                                        name.as_str(),
+                                    )
+                                    .changed()
+                                {
+                                    actions.font_family = true;
+                                    actions.save = true;
+                                }
+                            }
+                        });
                 });
         });
         ui.add_space(4.0);
@@ -310,9 +327,8 @@ impl SettingsDialog {
         });
         ui.label(
             RichText::new(format!(
-                "上限 {} 行，默认 {} 行；调小立即裁剪最旧行",
-                format_count(MAX_LINES),
-                format_count(DEFAULT_MAX_LINES)
+                "超出则覆盖最旧行；上限 {} 行。",
+                format_count(MAX_LINES)
             ))
             .size(11.5)
             .color(theme::text_faint()),
@@ -649,12 +665,8 @@ impl SettingsDialog {
         settings: &mut Settings,
         actions: &mut Actions,
     ) {
-        section_title(ui, "会话录制");
-        ui.label(
-            RichText::new("保存位置（按端口建子目录；留空为启动目录下的 record/）")
-                .size(11.5)
-                .color(theme::text_faint()),
-        );
+        section_title(ui, "日志保存");
+        let default_dir = self.default_record_dir.display().to_string();
         let mut dir = settings.record_dir.clone().unwrap_or_default();
         form_row(ui, "保存位置", |ui| {
             let width = (ui.available_width() - 182.0).max(140.0);
@@ -664,7 +676,7 @@ impl SettingsDialog {
                     egui::TextEdit::singleline(&mut dir)
                         .font(egui::TextStyle::Monospace)
                         .vertical_align(egui::Align::Center)
-                        .hint_text("<启动目录>\\record"),
+                        .hint_text(default_dir.as_str()),
                 )
                 .changed()
             {
@@ -705,7 +717,7 @@ impl SettingsDialog {
                 actions.save = true;
             }
         });
-        form_row(ui, "录制内容", |ui| {
+        form_row(ui, "保存内容", |ui| {
             egui::ComboBox::from_id_salt("settings-log-mode")
                 .selected_text(log_mode_text(&settings.log_mode))
                 .width(240.0)
@@ -754,11 +766,11 @@ fn new_rule(index: usize) -> HighlightRule {
     }
 }
 
-fn font_family_text(value: &str) -> &'static str {
-    if value == "system" {
-        "系统等宽（Consolas）"
+fn font_family_text(value: &str) -> &str {
+    if value.is_empty() {
+        "默认"
     } else {
-        "Maple Mono Normal NF CN（内置）"
+        value
     }
 }
 

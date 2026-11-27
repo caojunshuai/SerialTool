@@ -1,11 +1,13 @@
 //! One Half 深/浅配色、控件样式与界面字体。
 
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use eframe::egui::{
     self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId,
     Stroke, TextStyle,
 };
+use fontdb::{Database, FaceInfo, Source, Style};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -30,17 +32,17 @@ impl Mode {
 }
 
 static CURRENT: AtomicU8 = AtomicU8::new(0);
-static TERMINAL_FONT: AtomicU8 = AtomicU8::new(0);
+static TERMINAL_FONT: Mutex<String> = Mutex::new(String::new());
+static FONT_DB: OnceLock<Database> = OnceLock::new();
 
 const MAPLE_REGULAR: &[u8] =
     include_bytes!("../assets/fonts/MapleMonoNormal-NF-CN-Regular.ttf");
-const MAPLE_BOLD: &[u8] =
-    include_bytes!("../assets/fonts/MapleMonoNormal-NF-CN-Medium.ttf");
-const MAPLE_ITALIC: &[u8] = include_bytes!("../assets/fonts/MapleMono-NF-Italic.ttf");
 
-/// 终端字体：0 = 内置 Maple Mono Normal NF CN，1 = 系统等宽字体。
+/// 终端字体：空字符串 = 内置字体，其他为系统字体族名。
 pub fn set_terminal_font(value: &str) {
-    TERMINAL_FONT.store(if value == "system" { 1 } else { 0 }, Ordering::Relaxed);
+    let mut slot = TERMINAL_FONT.lock().unwrap_or_else(|err| err.into_inner());
+    slot.clear();
+    slot.push_str(value.trim());
 }
 
 pub fn set_mode(mode: Mode) {
@@ -383,57 +385,120 @@ pub fn install_fonts(ctx: &egui::Context) {
         .families
         .insert(FontFamily::Proportional, chain.clone());
     fonts.families.insert(FontFamily::Monospace, chain);
-    if TERMINAL_FONT.load(Ordering::Relaxed) == 0 {
-        install_maple_terminal(&mut fonts);
+    let family = terminal_font();
+    if family.is_empty() {
+        install_builtin_terminal(&mut fonts);
     } else {
-        install_system_terminal(&mut fonts);
+        install_system_terminal(&mut fonts, &family);
     }
 
     ctx.set_fonts(fonts);
 }
 
-/// 内置 Maple Mono Normal NF CN：中英文同一字体、同一基线，中文宽度恰为两格。
-fn install_maple_terminal(fonts: &mut FontDefinitions) {
-    for (name, bytes) in [
-        ("maple_regular", MAPLE_REGULAR),
-        ("maple_bold", MAPLE_BOLD),
-        ("maple_italic", MAPLE_ITALIC),
-    ] {
-        fonts
-            .font_data
-            .insert(name.to_owned(), std::sync::Arc::new(FontData::from_static(bytes)));
-    }
-    for (family, chain) in [
-        ("term", vec!["maple_regular"]),
-        ("term_bold", vec!["maple_bold", "maple_regular"]),
-        ("term_italic", vec!["maple_italic", "maple_regular"]),
-        ("term_bold_italic", vec!["maple_italic", "maple_bold"]),
-    ] {
-        fonts.families.insert(
-            FontFamily::Name(family.into()),
-            chain.into_iter().map(str::to_owned).collect(),
-        );
-    }
+fn terminal_font() -> String {
+    TERMINAL_FONT
+        .lock()
+        .map(|slot| slot.clone())
+        .unwrap_or_default()
 }
 
-fn install_system_terminal(fonts: &mut FontDefinitions) {
-    for (family, file) in [
-        ("term", "consola.ttf"),
-        ("term_bold", "consolab.ttf"),
-        ("term_italic", "consolai.ttf"),
-        ("term_bold_italic", "consolaz.ttf"),
-    ] {
-        let path = format!(r"C:\Windows\Fonts\{file}");
-        let Ok(bytes) = std::fs::read(path) else {
-            continue;
-        };
-        fonts.font_data.insert(
-            family.to_owned(),
-            std::sync::Arc::new(FontData::from_owned(bytes)),
+/// 内置 Maple Mono Normal NF CN：中英文同一字体、同一基线，中文宽度恰为两格。
+fn install_builtin_terminal(fonts: &mut FontDefinitions) {
+    fonts.families.insert(
+        FontFamily::Name("term".into()),
+        vec!["maple_regular".to_owned()],
+    );
+}
+
+/// 系统字体只取常规字面，缺字回落到内置 Maple。
+fn install_system_terminal(fonts: &mut FontDefinitions, family: &str) {
+    let bytes = pick_system_face(font_db(), family).and_then(face_bytes);
+    let Some((bytes, index)) = bytes else {
+        install_builtin_terminal(fonts);
+        return;
+    };
+    let mut data = FontData::from_owned(bytes);
+    data.index = index;
+    fonts
+        .font_data
+        .insert("term_custom".to_owned(), Arc::new(data));
+    fonts.families.insert(
+        FontFamily::Name("term".into()),
+        vec!["term_custom".to_owned(), "maple_regular".to_owned()],
+    );
+}
+
+fn font_db() -> &'static Database {
+    FONT_DB.get_or_init(|| {
+        let mut db = Database::new();
+        db.load_system_fonts();
+        db
+    })
+}
+
+/// 系统字体族名（英文名优先），去重后按字母序排列。
+pub fn system_fonts() -> &'static [String] {
+    static LIST: OnceLock<Vec<String>> = OnceLock::new();
+    LIST.get_or_init(|| {
+        let mut names: Vec<String> = Vec::new();
+        for face in font_db().faces() {
+            let Some((name, _)) = face.families.first() else {
+                continue;
+            };
+            if name.starts_with('@') {
+                continue;
+            }
+            if names.iter().any(|item| item.eq_ignore_ascii_case(name)) {
+                continue;
+            }
+            names.push(name.clone());
+        }
+        names.sort_by_key(|name| name.to_lowercase());
+        names
+    })
+}
+
+/// 同一族里优先常规字面，其次取字重最接近常规的。
+fn pick_system_face<'a>(db: &'a Database, family: &str) -> Option<&'a FaceInfo> {
+    db.faces()
+        .filter(|face| {
+            face.families
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case(family))
+        })
+        .min_by_key(|face| {
+            let style_rank = if face.style == Style::Normal { 0 } else { 1 };
+            style_rank * 10_000 + face.weight.0.abs_diff(400)
+        })
+}
+
+fn face_bytes(face: &FaceInfo) -> Option<(Vec<u8>, u32)> {
+    let bytes = match &face.source {
+        Source::File(path) => std::fs::read(path).ok()?,
+        Source::Binary(data) => data.as_ref().as_ref().to_vec(),
+    };
+    Some((bytes, face.index))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn system_fonts_lists_installed_families() {
+        let names = system_fonts();
+        assert!(!names.is_empty(), "未读到系统字体");
+        assert!(
+            names.iter().any(|name| name.eq_ignore_ascii_case("Consolas")),
+            "未找到 Consolas"
         );
-        let chain = vec![family.to_owned(), "maple_regular".to_owned()];
-        fonts
-            .families
-            .insert(FontFamily::Name(family.into()), chain);
+    }
+
+    #[test]
+    fn picks_regular_face_and_reads_bytes() {
+        let face = pick_system_face(font_db(), "Consolas").expect("未找到 Consolas");
+        assert_eq!(face.style, Style::Normal);
+        let (bytes, _) = face_bytes(face).expect("读取字体文件失败");
+        assert!(bytes.len() > 1024);
     }
 }

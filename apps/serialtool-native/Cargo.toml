@@ -9,6 +9,7 @@ alacritty_terminal = "0.26"
 arboard = "3"
 chrono = "0.4"
 fancy-regex = "0.16"
+fontdb = { version = "0.24", default-features = false, features = ["std", "fs"] }
 serial-core = { path = "../../crates/serial-core" }
 unicode-width = "0.2"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading"] }

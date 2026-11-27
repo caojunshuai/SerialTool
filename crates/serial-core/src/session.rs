@@ -9,7 +9,7 @@ use serialport::{DataBits, FlowControl, Parity, SerialPort, StopBits};
 use crate::demo::{self, DemoReader, DemoWriter, DEMO_PORT};
 use crate::model::{Counters, Profile};
 use crate::record::{RecordingInfo, SessionLogger};
-use crate::text::{format_ts, now_ms, parse_hex, strip_ansi, LineSplitter, Utf8Stream};
+use crate::text::{format_ts, now_ms, parse_hex, strip_ansi, ByteDecoder, LineSplitter};
 
 /// 终端文本合批窗口。从这批数据的第一个字节开始计时（不是从上次推送之后），
 /// 这样一次读到的回显和紧随其后的输出能落进同一个事件。
@@ -117,7 +117,7 @@ fn flow_control(value: &str) -> FlowControl {
     }
 }
 
-/// 一个打开的串口会话：接收线程、写句柄、计数器与录制句柄。
+/// 一个打开的串口会话：接收线程、写句柄、计数器与日志句柄。
 pub struct Session {
     pub session_id: u64,
     pub profile: Profile,
@@ -169,6 +169,7 @@ impl Session {
         let handle = spawn_reader(
             session_id,
             reader,
+            profile.encoding.clone(),
             event_tx,
             stop.clone(),
             counters.clone(),
@@ -231,7 +232,7 @@ impl Session {
         self.writer.set_rts(value)
     }
 
-    /// 开始录制；已录制时直接返回当前文件信息。
+    /// 开始保存日志；已保存时直接返回当前文件信息。
     pub fn start_recording(
         &mut self,
         root: &Path,
@@ -266,7 +267,15 @@ impl Session {
             .unwrap_or(false)
     }
 
-    /// 停止接收线程，冲刷并关闭录制文件。
+    /// 当前日志文件信息；未保存日志时为 None
+    pub fn recording_info(&self) -> Option<RecordingInfo> {
+        self.record
+            .lock()
+            .ok()
+            .and_then(|slot| slot.as_ref().map(|logger| logger.info()))
+    }
+
+    /// 停止接收线程，冲刷并关闭日志文件。
     pub fn disconnect(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
         if let Ok(mut slot) = self.record.lock() {
@@ -289,6 +298,7 @@ impl Drop for Session {
 fn spawn_reader(
     session_id: u64,
     mut reader: ReaderHandle,
+    encoding: String,
     events: mpsc::Sender<SessionEvent>,
     stop: Arc<AtomicBool>,
     counters: Arc<Counters>,
@@ -298,7 +308,7 @@ fn spawn_reader(
     thread::Builder::new()
         .name(format!("serial-rx-{session_id}"))
         .spawn(move || {
-            let mut decoder = Utf8Stream::default();
+            let mut decoder = ByteDecoder::new(&encoding);
             let mut splitter = LineSplitter::default();
             let mut terminal_text = String::new();
             let mut pending_since: Option<Instant> = None;
@@ -328,7 +338,7 @@ fn spawn_reader(
                                 pending_since = Some(Instant::now());
                             }
                             terminal_text.push_str(&text);
-                            // 切行只为录制服务，终端拿完整原始文本
+                            // 切行只为保存日志服务，终端拿完整原始文本
                             let mut raw_lines = Vec::with_capacity(4);
                             splitter.push(&text, &mut raw_lines);
                             record_lines(&record, raw_lines);
@@ -413,7 +423,7 @@ fn spawn_reader(
         .map_err(|err| format!("启动接收线程失败: {err}"))
 }
 
-/// 清洗并写入录制文件
+/// 清洗并写入日志文件
 fn record_lines(record: &Arc<Mutex<Option<SessionLogger>>>, raw_lines: Vec<String>) {
     for raw in raw_lines {
         let clean = strip_ansi(raw.trim_end_matches('\r'));
@@ -559,7 +569,7 @@ mod tests {
         }
         assert!(content.contains("help | uname -a"), "日志内容: {content:?}");
 
-        let stopped = session.stop_recording().expect("停止录制失败");
+        let stopped = session.stop_recording().expect("停止保存日志失败");
         assert_eq!(stopped.text_path, info.text_path);
         assert!(!session.is_recording());
     }

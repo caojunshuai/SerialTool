@@ -234,12 +234,12 @@ impl Tab {
         if let Some(session) = self.session.as_mut() {
             if session.is_recording() {
                 if let Some(info) = session.stop_recording() {
-                    marker_text = Some(format!("· 已停止录制 → {}", info.dir));
+                    marker_text = Some(format!("· 停止保存日志 → {}", info.dir));
                 }
             } else {
                 match session.start_recording(dir, mode, timestamps) {
                     Ok(info) => {
-                        marker_text = Some(format!("· 开始录制 → {}", info.dir));
+                        marker_text = Some(format!("· 开始保存日志 → {}", info.dir));
                     }
                     Err(err) => failure = Some(err),
                 }
@@ -562,12 +562,17 @@ struct App {
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let paths = serial_core::storage::AppPaths::resolve();
-        let settings = serial_core::storage::load_json(
+        let mut settings = serial_core::storage::load_json(
             &paths.settings_file,
             serial_core::Settings::default(),
         );
+        normalize_font_family(&mut settings.font_family);
         theme::set_terminal_font(&settings.font_family);
         theme::install_fonts(&cc.egui_ctx);
+        // 系统字体列表在后台预热，避免首次打开设置时卡住
+        std::thread::spawn(|| {
+            theme::system_fonts();
+        });
         theme::set_mode(theme::Mode::from_setting(&settings.theme));
         theme::apply(&cc.egui_ctx);
         let profiles = serial_core::storage::load_json(&paths.profiles_file, Vec::new());
@@ -871,7 +876,8 @@ impl App {
         bottom_line(ui);
 
         if open_settings {
-            self.settings_dialog.open(&self.settings);
+            self.settings_dialog
+                .open(&self.settings, &self.default_record_dir);
         }
 
         if let Some(index) = select {
@@ -917,7 +923,7 @@ impl App {
                 toggle_connect = true;
             }
 
-            let record_text = if recording { "停止录制" } else { "录制" };
+            let record_text = if recording { "停止保存" } else { "保存日志" };
             let record = egui::Button::new(
                 RichText::new(record_text).size(12.5).color(theme::text_dim()),
             )
@@ -1183,6 +1189,25 @@ impl App {
                     .monospace()
                     .color(theme::text_faint()),
                 );
+                let saving_log = tab
+                    .session
+                    .as_ref()
+                    .map(|session| session.is_recording())
+                    .unwrap_or(false);
+                if saving_log {
+                    ui.label(
+                        RichText::new("|")
+                            .size(11.5)
+                            .monospace()
+                            .color(theme::muted()),
+                    );
+                    ui.label(
+                        RichText::new("● 正在保存日志...")
+                            .size(11.5)
+                            .monospace()
+                            .color(theme::amber()),
+                    );
+                }
                 if let Some(error) = &tab.error {
                     ui.label(
                         RichText::new("|")
@@ -1396,7 +1421,14 @@ impl eframe::App for App {
                     let modal_open = self.dialog.open
                         || self.settings_dialog.open
                         || self.macro_dialog.open;
+                    let record_root = self.record_dir();
                     let tab = &mut self.tabs[index];
+                    let log_dir = tab.session.as_ref().map(|session| {
+                        session
+                            .recording_info()
+                            .map(|info| PathBuf::from(info.dir))
+                            .unwrap_or_else(|| record_root.clone())
+                    });
                     let capture = modal_open || focus_send_pressed || clear_pressed;
                     let clear_shortcut =
                         if self.settings.shortcut_clear.trim().is_empty() {
@@ -1424,6 +1456,7 @@ impl eframe::App for App {
                             &self.settings.right_click,
                         ),
                         clear_shortcut,
+                        log_dir: log_dir.as_deref(),
                         highlighter,
                     };
                     let input = tab.terminal.show(ui, &view);
@@ -1517,6 +1550,15 @@ impl App {
             }
             ctx.request_repaint();
         }
+    }
+}
+
+/// 旧版字体取值：maple 为内置字体，system 为 Consolas
+fn normalize_font_family(value: &mut String) {
+    match value.as_str() {
+        "maple" => value.clear(),
+        "system" => *value = "Consolas".to_string(),
+        _ => {}
     }
 }
 

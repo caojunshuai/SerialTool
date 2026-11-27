@@ -3,6 +3,7 @@
 //! 宽字符按两格处理，字形位置由列号决定，不依赖字体推进宽度。
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 
 use alacritty_terminal::event::VoidListener;
@@ -28,8 +29,9 @@ use crate::selection::{HistorySelection, TextPos};
 use crate::stamp;
 use crate::theme;
 
-/// VT 网格只保留可见屏附近的少量回滚，其余交给历史记录
-const GRID_HISTORY: usize = 2_000;
+/// VT 网格只保留可见屏附近的少量回滚，其余交给历史记录。
+/// 1000 行正好是 alacritty 一次惰性分配的块大小，足够 resize 取行。
+const GRID_HISTORY: usize = 1_000;
 const HISTORY_GALLEY_CACHE: usize = 2_000;
 const SCROLLBAR_WIDTH: f32 = 12.0;
 const SCROLLBAR_THUMB_MIN: f32 = 24.0;
@@ -792,6 +794,8 @@ pub struct View<'a> {
     pub timestamps: bool,
     pub right_click: RightClick,
     pub clear_shortcut: &'a str,
+    /// 右键菜单「打开日志文件夹」的目标目录；None 时该项不可用
+    pub log_dir: Option<&'a Path>,
     pub highlighter: Option<&'a Highlighter>,
 }
 
@@ -1039,12 +1043,7 @@ impl TerminalView {
             view.blocked.union(scrollbar_hit),
         );
 
-        let menu = self.handle_right_click(
-            &response,
-            view.right_click,
-            &mut input,
-            view.clear_shortcut,
-        );
+        let menu = self.handle_right_click(&response, view, &mut input);
         if !input.is_empty() {
             self.history_view = None;
             self.history_selection = None;
@@ -1059,6 +1058,11 @@ impl TerminalView {
         }
         if menu.clear {
             self.clear(ui.ctx());
+        }
+        if menu.open_log {
+            if let Some(dir) = view.log_dir {
+                open_folder(dir);
+            }
         }
 
         ui.painter_at(rect).rect_filled(rect, 0.0, bg());
@@ -1351,16 +1355,15 @@ impl TerminalView {
     fn handle_right_click(
         &mut self,
         response: &egui::Response,
-        mode: RightClick,
+        view: &View<'_>,
         input: &mut Vec<u8>,
-        clear_shortcut: &str,
     ) -> MenuAction {
         let mut action = MenuAction::default();
         if response.secondary_clicked() {
             if let Some(pos) = response.interact_pointer_pos() {
                 if self.content_rect.contains(pos) {
                     self.menu_pos = Some(pos);
-                    match mode {
+                    match view.right_click {
                         RightClick::Menu => self.menu_open = true,
                         RightClick::Copy => action.copy = true,
                         RightClick::Paste => self.paste_clipboard(input),
@@ -1368,8 +1371,8 @@ impl TerminalView {
                 }
             }
         }
-        if mode == RightClick::Menu {
-            self.show_menu(response, input, clear_shortcut, &mut action);
+        if view.right_click == RightClick::Menu {
+            self.show_menu(response, input, view, &mut action);
         }
         action
     }
@@ -1378,7 +1381,7 @@ impl TerminalView {
         &mut self,
         response: &egui::Response,
         input: &mut Vec<u8>,
-        clear_shortcut: &str,
+        view: &View<'_>,
         action: &mut MenuAction,
     ) {
         let has_selection = self.has_selection();
@@ -1415,8 +1418,12 @@ impl TerminalView {
                 ui.close();
             }
             ui.separator();
-            if menu_item(ui, "清屏", clear_shortcut, true) {
+            if menu_item(ui, "清屏", view.clear_shortcut, true) {
                 action.clear = true;
+                ui.close();
+            }
+            if menu_item(ui, "打开日志文件夹", "", view.log_dir.is_some()) {
+                action.open_log = true;
                 ui.close();
             }
         });
@@ -1730,6 +1737,7 @@ struct MenuAction {
     copy: bool,
     select_all: bool,
     clear: bool,
+    open_log: bool,
 }
 
 fn menu_item(
@@ -1770,6 +1778,11 @@ fn menu_item(
         color.gamma_multiply(0.75),
     );
     enabled && response.clicked()
+}
+
+/// 在资源管理器中打开日志目录
+fn open_folder(dir: &Path) {
+    let _ = std::process::Command::new("explorer").arg(dir).spawn();
 }
 
 fn clipboard_text() -> Option<String> {

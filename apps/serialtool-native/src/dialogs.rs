@@ -284,6 +284,25 @@ impl ProfileDialog {
                         });
                 });
 
+                form_row(ui, "编码", |ui| {
+                    let width = ui.available_width();
+                    egui::ComboBox::from_id_salt("profile-encoding")
+                        .selected_text(encoding_text(&self.form.encoding))
+                        .width(width)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut self.form.encoding,
+                                "utf8".into(),
+                                "UTF-8",
+                            );
+                            ui.selectable_value(
+                                &mut self.form.encoding,
+                                "gbk".into(),
+                                "GBK",
+                            );
+                        });
+                });
+
                 form_row(ui, "选项", |ui| {
                     ui.checkbox(&mut self.form.dtr, "DTR");
                     ui.checkbox(&mut self.form.rts, "RTS");
@@ -365,6 +384,14 @@ fn parity_text(value: &str) -> &'static str {
         "odd" => "Odd（奇）",
         "even" => "Even（偶）",
         _ => "None（无）",
+    }
+}
+
+fn encoding_text(value: &str) -> &'static str {
+    if value.eq_ignore_ascii_case("gbk") {
+        "GBK"
+    } else {
+        "UTF-8"
     }
 }
 

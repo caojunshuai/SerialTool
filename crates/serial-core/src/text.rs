@@ -1,4 +1,5 @@
 use chrono::{Local, TimeZone};
+use encoding_rs::GBK;
 
 /// 单行超过该字节数时强制切出，避免无换行数据把缓冲区撑大
 const MAX_LINE_BYTES: usize = 16 * 1024;
@@ -64,6 +65,82 @@ impl Utf8Stream {
     }
 }
 
+/// GBK 流式解码：跨包保留末尾未配对的起始字节
+#[derive(Default)]
+pub struct GbkStream {
+    carry: Vec<u8>,
+}
+
+impl GbkStream {
+    pub fn push(&mut self, input: &[u8]) -> String {
+        if input.is_empty() && self.carry.is_empty() {
+            return String::new();
+        }
+        let mut buf = Vec::with_capacity(self.carry.len() + input.len());
+        buf.extend_from_slice(&self.carry);
+        buf.extend_from_slice(input);
+        self.carry.clear();
+
+        let complete = gbk_complete_len(&buf);
+        self.carry.extend_from_slice(&buf[complete..]);
+        GBK.decode_without_bom_handling(&buf[..complete]).0.into_owned()
+    }
+
+    pub fn flush(&mut self) -> String {
+        if self.carry.is_empty() {
+            return String::new();
+        }
+        let rest = std::mem::take(&mut self.carry);
+        GBK.decode_without_bom_handling(&rest).0.into_owned()
+    }
+}
+
+/// 从头部按 GBK 双字节配对扫描，返回完整序列的字节数
+fn gbk_complete_len(buf: &[u8]) -> usize {
+    let mut index = 0;
+    while index < buf.len() {
+        if (0x81..=0xFE).contains(&buf[index]) {
+            if index + 1 >= buf.len() {
+                return index;
+            }
+            index += 2;
+        } else {
+            index += 1;
+        }
+    }
+    buf.len()
+}
+
+/// 接收数据解码：默认 UTF-8，可按配置切 GBK
+pub enum ByteDecoder {
+    Utf8(Utf8Stream),
+    Gbk(GbkStream),
+}
+
+impl ByteDecoder {
+    pub fn new(encoding: &str) -> Self {
+        if encoding.eq_ignore_ascii_case("gbk") {
+            Self::Gbk(GbkStream::default())
+        } else {
+            Self::Utf8(Utf8Stream::default())
+        }
+    }
+
+    pub fn push(&mut self, input: &[u8]) -> String {
+        match self {
+            Self::Utf8(stream) => stream.push(input),
+            Self::Gbk(stream) => stream.push(input),
+        }
+    }
+
+    pub fn flush(&mut self) -> String {
+        match self {
+            Self::Utf8(stream) => stream.flush(),
+            Self::Gbk(stream) => stream.flush(),
+        }
+    }
+}
+
 /// 按 \n 切行，兼容 \r\n；单行过长时强制切出
 #[derive(Default)]
 pub struct LineSplitter {
@@ -91,7 +168,7 @@ impl LineSplitter {
     }
 }
 
-/// 去掉 ANSI 转义与不可见控制字符，录制文本只保留可读内容
+/// 去掉 ANSI 转义与不可见控制字符，日志文本只保留可读内容
 pub fn strip_ansi(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut chars = input.chars().peekable();
@@ -183,6 +260,42 @@ mod tests {
         assert_eq!(stream.push(&bytes[..2]), "");
         assert_eq!(stream.flush(), "\u{fffd}");
         assert_eq!(stream.flush(), "");
+    }
+
+    #[test]
+    fn gbk_stream_keeps_partial_char() {
+        let mut stream = GbkStream::default();
+        assert_eq!(stream.push(&[0xD6]), "");
+        assert_eq!(stream.push(&[0xD0]), "中");
+        assert_eq!(stream.flush(), "");
+    }
+
+    #[test]
+    fn gbk_stream_pairs_back_to_back_chars() {
+        let mut stream = GbkStream::default();
+        let text = stream.push(&[0xD6, 0xD6]);
+        assert_eq!(text.chars().count(), 1);
+        assert_eq!(stream.flush(), "");
+    }
+
+    #[test]
+    fn gbk_stream_flush_replaces_dangling_lead() {
+        let mut stream = GbkStream::default();
+        assert_eq!(stream.push(&[0xD6]), "");
+        assert_eq!(stream.flush(), "\u{fffd}");
+        assert_eq!(stream.flush(), "");
+    }
+
+    #[test]
+    fn byte_decoder_follows_encoding_setting() {
+        let mut gbk = ByteDecoder::new("GBK");
+        assert_eq!(gbk.push(&[0xB2]), "");
+        assert_eq!(gbk.push(&[0xE2]), "测");
+
+        let mut utf8 = ByteDecoder::new("");
+        let bytes = "中".as_bytes();
+        assert_eq!(utf8.push(&bytes[..1]), "");
+        assert_eq!(utf8.push(&bytes[1..]), "中");
     }
 
     #[test]
