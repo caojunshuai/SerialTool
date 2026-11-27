@@ -62,6 +62,7 @@ impl SshSession {
         waker: Option<SessionWaker>,
     ) -> Result<Self, String> {
         let options = profile.ssh.clone().unwrap_or_default();
+        let password = options.password.clone();
         let config = SshConfigFile::load_default();
         let target = ssh_config::resolve_target(
             &options,
@@ -92,6 +93,7 @@ impl SshSession {
                     counters,
                     sender,
                     cmd_rx,
+                    password,
                 );
             })
             .map_err(|err| format!("启动 SSH 线程失败: {err}"))?;
@@ -185,6 +187,7 @@ fn run_session(
     counters: Arc<Counters>,
     sender: EventSender,
     cmd_rx: UnboundedReceiver<Cmd>,
+    password: String,
 ) {
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_io()
@@ -200,7 +203,7 @@ fn run_session(
     };
 
     let failure = runtime.block_on(async {
-        match connect_session(&target, &known_hosts, &sender, &stop).await {
+        match connect_session(&target, &known_hosts, &sender, &stop, &password).await {
             Ok((mut read_half, write_half, handle)) => {
                 let result = pump(
                     &mut read_half,
@@ -243,6 +246,7 @@ async fn connect_session(
     known_hosts: &Path,
     sender: &EventSender,
     stop: &Arc<AtomicBool>,
+    password: &str,
 ) -> Result<
     (
         ChannelReadHalf,
@@ -299,7 +303,7 @@ async fn connect_session(
         return Err(SessionError::Cancelled);
     }
 
-    authenticate(&mut handle, target, sender).await?;
+    authenticate(&mut handle, target, sender, password).await?;
     if stop.load(Ordering::Relaxed) {
         return Err(SessionError::Cancelled);
     }
@@ -332,6 +336,7 @@ async fn authenticate(
     handle: &mut Handle<ClientHandler>,
     target: &ResolvedTarget,
     events: &EventSender,
+    password: &str,
 ) -> Result<(), SessionError> {
     let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
     for path in identity_candidates(&home, target.identity_file.as_deref()) {
@@ -358,14 +363,34 @@ async fn authenticate(
         }
     }
 
+    if !password.is_empty() {
+        if try_password(handle, target, password).await? {
+            return Ok(());
+        }
+        return Err(SessionError::Failed(
+            "认证失败: 用户名或密码错误".into(),
+        ));
+    }
+
     let Some(password) = ask_password(events, target).await else {
         return Err(SessionError::Cancelled);
     };
-    match handle.authenticate_password(&target.user, password).await {
-        Ok(result) if result.success() => Ok(()),
-        Ok(_) => Err(SessionError::Failed(
+    if try_password(handle, target, &password).await? {
+        Ok(())
+    } else {
+        Err(SessionError::Failed(
             "认证失败: 用户名或密码错误".into(),
-        )),
+        ))
+    }
+}
+
+async fn try_password(
+    handle: &mut Handle<ClientHandler>,
+    target: &ResolvedTarget,
+    password: &str,
+) -> Result<bool, SessionError> {
+    match handle.authenticate_password(&target.user, password).await {
+        Ok(result) => Ok(result.success()),
         Err(err) => Err(SessionError::Failed(format!("认证失败: {err}"))),
     }
 }
@@ -712,8 +737,9 @@ mod tests {
             .enable_time()
             .build()
             .unwrap();
-        let result =
-            runtime.block_on(connect_session(&target, &path, &sender, &stop));
+        let result = runtime.block_on(connect_session(
+            &target, &path, &sender, &stop, "",
+        ));
         match result {
             Err(SessionError::Failed(message)) => {
                 assert!(message.contains("无法连接"), "message: {message}");

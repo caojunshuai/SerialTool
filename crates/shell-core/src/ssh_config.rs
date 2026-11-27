@@ -236,6 +236,7 @@ Host *
             port: 2200,
             user: "me".into(),
             identity_file: "C:/keys/custom".into(),
+            ..Default::default()
         };
         let target = resolve_target(&ssh, Some(&config), "tester").unwrap();
         assert_eq!(target.host, "10.0.0.5");

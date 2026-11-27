@@ -17,6 +17,8 @@ pub struct SshOptions {
     pub user: String,
     /// 空表示自动查找
     pub identity_file: String,
+    /// 明文保存在 profiles.json；空表示连接时弹窗询问
+    pub password: String,
 }
 
 /// 本地 shell 启动参数。
@@ -275,6 +277,7 @@ mod tests {
                 port: 2222,
                 user: "root".into(),
                 identity_file: "C:/Users/me/.ssh/id_ed25519".into(),
+                ..Default::default()
             }),
             ..Profile::default()
         };
@@ -286,6 +289,23 @@ mod tests {
         assert_eq!(ssh.host, "10.0.0.5");
         assert_eq!(ssh.port, 2222);
         assert_eq!(ssh.user, "root");
+    }
+
+    #[test]
+    fn ssh_options_roundtrip_keeps_password() {
+        let profile = Profile {
+            kind: "ssh".into(),
+            ssh: Some(SshOptions {
+                host: "10.0.0.5".into(),
+                password: "secret".into(),
+                ..Default::default()
+            }),
+            ..Profile::default()
+        };
+        let json = serde_json::to_string(&profile).unwrap();
+        assert!(json.contains("\"password\":\"secret\""));
+        let back: Profile = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.ssh.unwrap().password, "secret");
     }
 
     #[test]
