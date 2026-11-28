@@ -17,8 +17,3 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 zstd = "0.14"
 rfd = { version = "0.18.0", default-features = false }
 
-[profile.release]
-opt-level = "s"
-lto = true
-codegen-units = 1
-strip = true
