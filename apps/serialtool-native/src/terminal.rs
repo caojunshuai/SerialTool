@@ -2,22 +2,27 @@
 //!
 //! 宽字符按两格处理，字形位置由列号决定，不依赖字体推进宽度。
 
+use std::cell::{Cell as StdCell, RefCell};
 use std::collections::HashMap;
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::Arc;
 
-use alacritty_terminal::event::VoidListener;
+use alacritty_terminal::event::{Event as TermEvent, EventListener, WindowSize};
 use alacritty_terminal::grid::{Dimensions, Row};
 use alacritty_terminal::index::{Column, Line, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::cell::{Cell, Flags};
-use alacritty_terminal::term::{viewport_to_point, Config, Term, TermMode};
-use alacritty_terminal::vte::ansi::{CursorShape, Processor, StdSyncHandler};
+use alacritty_terminal::term::{viewport_to_point, Config, Term, TermDamage, TermMode};
+use alacritty_terminal::vte::ansi::{
+    Color, CursorShape, NamedColor, Processor, Rgb, StdSyncHandler,
+};
 use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{
-    self, Align2, Color32, Event, FontFamily, FontId, ImeEvent, Key, Modifiers, Pos2,
-    Rect, Sense, Stroke, StrokeKind, Vec2,
+    self, Align2, Color32, Event, FontFamily, FontId, ImeEvent, Key, Modifiers, PointerButton,
+    Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
 };
+use serial_core::now_ms;
 
 use crate::highlight::{Highlighter, Span};
 use crate::history::{HistoryBuffer, HistoryRecorder, LineView, Style};
@@ -58,6 +63,150 @@ fn match_bg() -> Color32 {
 
 fn current_match_bg() -> Color32 {
     Color32::from_rgb(112, 114, 214)
+}
+
+/// 程序请求的鼠标上报粒度。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MouseTracking {
+    Click,
+    Drag,
+    Motion,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MouseEncoding {
+    Sgr,
+    Utf8,
+    Legacy,
+}
+
+#[derive(Clone, Copy)]
+struct MouseReport {
+    tracking: MouseTracking,
+    encoding: MouseEncoding,
+}
+
+fn button_code(button: PointerButton) -> Option<u8> {
+    match button {
+        PointerButton::Primary => Some(0),
+        PointerButton::Middle => Some(1),
+        PointerButton::Secondary => Some(2),
+        _ => None,
+    }
+}
+
+fn mouse_modifiers(modifiers: Modifiers) -> u8 {
+    let mut bits = 0;
+    if modifiers.shift {
+        bits |= 4;
+    }
+    if modifiers.alt {
+        bits |= 8;
+    }
+    if modifiers.ctrl {
+        bits |= 16;
+    }
+    bits
+}
+
+fn push_number(out: &mut Vec<u8>, value: usize) {
+    out.extend_from_slice(value.to_string().as_bytes());
+}
+
+fn clamp_coord(value: usize) -> u8 {
+    value.min(223) as u8
+}
+
+fn push_utf8_byte(out: &mut Vec<u8>, value: u8) {
+    let mut buf = [0u8; 4];
+    out.extend_from_slice((value as char).encode_utf8(&mut buf).as_bytes());
+}
+
+/// 按 xterm 的 SGR（1006）或传统 `ESC [ M` 格式写一次鼠标上报。
+fn push_mouse_report(
+    out: &mut Vec<u8>,
+    encoding: MouseEncoding,
+    code: u8,
+    column: usize,
+    row: usize,
+    release: bool,
+) {
+    let column = column.saturating_add(1);
+    let row = row.saturating_add(1);
+    match encoding {
+        MouseEncoding::Sgr => {
+            out.extend_from_slice(b"\x1b[<");
+            push_number(out, code as usize);
+            out.push(b';');
+            push_number(out, column);
+            out.push(b';');
+            push_number(out, row);
+            out.push(if release { b'm' } else { b'M' });
+        }
+        MouseEncoding::Utf8 => {
+            out.extend_from_slice(b"\x1b[M");
+            let code = if release { 3 } else { code };
+            push_utf8_byte(out, code.saturating_add(32));
+            push_utf8_byte(out, clamp_coord(column).saturating_add(32));
+            push_utf8_byte(out, clamp_coord(row).saturating_add(32));
+        }
+        MouseEncoding::Legacy => {
+            out.extend_from_slice(b"\x1b[M");
+            let code = if release { 3 } else { code };
+            out.push(code.saturating_add(32));
+            out.push(clamp_coord(column).saturating_add(32));
+            out.push(clamp_coord(row).saturating_add(32));
+        }
+    }
+}
+
+/// 指针位置换算成网格坐标；指针不在内容区时返回 None。
+fn cell_at(
+    content: Rect,
+    cell_width: f32,
+    row_height: f32,
+    columns: usize,
+    lines: usize,
+    pos: Pos2,
+) -> Option<(usize, usize)> {
+    if !content.contains(pos) {
+        return None;
+    }
+    Some(cell_in(content, cell_width, row_height, columns, lines, pos))
+}
+
+/// 指针位置换算成网格坐标，超出内容区时夹到边缘。
+fn cell_in(
+    content: Rect,
+    cell_width: f32,
+    row_height: f32,
+    columns: usize,
+    lines: usize,
+    pos: Pos2,
+) -> (usize, usize) {
+    if cell_width <= 0.0 || row_height <= 0.0 || columns == 0 || lines == 0 {
+        return (0, 0);
+    }
+    let x = pos
+        .x
+        .clamp(content.left(), (content.right() - 0.01).max(content.left()));
+    let y = pos
+        .y
+        .clamp(content.top(), (content.bottom() - 0.01).max(content.top()));
+    let column = (((x - content.left()) / cell_width).floor() as usize).min(columns - 1);
+    let row = (((y - content.top()) / row_height).floor() as usize).min(lines - 1);
+    (column, row)
+}
+
+/// 整行都是默认样式空格时视为空行，不显示时间戳。
+fn row_has_content(cells: &Row<Cell>, columns: usize) -> bool {
+    for column in 0..columns {
+        let cell = &cells[Column(column)];
+        if cell.c != ' ' || cell.bg != Color::Named(NamedColor::Background) {
+            return true;
+        }
+    }
+    false
 }
 
 #[derive(Clone, Copy)]
@@ -230,7 +379,7 @@ impl Renderer {
     fn draw(
         &mut self,
         ui: &egui::Ui,
-        term: &Term<VoidListener>,
+        term: &Term<QueryListener>,
         rect: Rect,
         size: TermSize,
         highlighter: Option<&Highlighter>,
@@ -799,11 +948,70 @@ pub struct View<'a> {
     pub highlighter: Option<&'a Highlighter>,
 }
 
+/// 收集终端对程序查询（设备属性、光标位置、颜色、窗口尺寸）的应答，
+/// 由 `take_replies` 取出后写回会话。
+struct QueryListener {
+    replies: Rc<RefCell<Vec<u8>>>,
+    /// (行, 列, 单元格宽, 单元格高)，窗口尺寸查询用
+    viewport: Rc<StdCell<(u16, u16, u16, u16)>>,
+}
+
+impl EventListener for QueryListener {
+    fn send_event(&self, event: TermEvent) {
+        match event {
+            TermEvent::PtyWrite(text) => {
+                self.replies.borrow_mut().extend_from_slice(text.as_bytes());
+            }
+            TermEvent::ColorRequest(index, format) => {
+                let reply = format(query_color(index));
+                self.replies.borrow_mut().extend_from_slice(reply.as_bytes());
+            }
+            TermEvent::TextAreaSizeRequest(format) => {
+                let (lines, columns, cell_width, cell_height) = self.viewport.get();
+                let reply = format(WindowSize {
+                    num_lines: lines,
+                    num_cols: columns,
+                    cell_width,
+                    cell_height,
+                });
+                self.replies.borrow_mut().extend_from_slice(reply.as_bytes());
+            }
+            _ => {}
+        }
+    }
+}
+
+/// 颜色查询的索引：256 前景、257 背景、258 光标，其余为 0~255 调色板。
+fn query_color(index: usize) -> Rgb {
+    let color = match index {
+        256 => fg(),
+        257 => bg(),
+        258 => cursor_color(),
+        index => crate::palette::indexed_color(index as u8),
+    };
+    Rgb {
+        r: color.r(),
+        g: color.g(),
+        b: color.b(),
+    }
+}
+
 pub struct TerminalView {
-    term: Term<VoidListener>,
+    term: Term<QueryListener>,
     processor: Processor<StdSyncHandler>,
+    /// 待写回会话的查询应答
+    replies: Rc<RefCell<Vec<u8>>>,
+    viewport: Rc<StdCell<(u16, u16, u16, u16)>>,
     size: TermSize,
     scroll_acc: f32,
+    cell_width: f32,
+    cell_height: f32,
+    /// 备屏每行最后一次更新时间；None 表示该行还没写过
+    alt_stamps: Vec<Option<i64>>,
+    /// 已上报给程序的鼠标按键，松开时要按同一按键回传
+    mouse_button: Option<PointerButton>,
+    /// 上一次拖拽移动上报的单元格，避免同格重复发送
+    last_mouse_cell: Option<(usize, usize)>,
     renderer: Renderer,
     font_size: f32,
     recorder: HistoryRecorder,
@@ -834,11 +1042,24 @@ impl TerminalView {
             scrolling_history: GRID_HISTORY,
             ..Default::default()
         };
+        let replies = Rc::new(RefCell::new(Vec::new()));
+        let viewport = Rc::new(StdCell::new((24, 80, 8, 16)));
+        let listener = QueryListener {
+            replies: replies.clone(),
+            viewport: viewport.clone(),
+        };
         Self {
-            term: Term::new(config, &size, VoidListener),
+            term: Term::new(config, &size, listener),
             processor: Processor::new(),
+            replies,
+            viewport,
             size,
             scroll_acc: 0.0,
+            cell_width: 8.0,
+            cell_height: 16.0,
+            alt_stamps: Vec::new(),
+            mouse_button: None,
+            last_mouse_cell: None,
             renderer: Renderer::new(),
             font_size,
             recorder: HistoryRecorder::new(history_capacity.max(1)),
@@ -914,8 +1135,68 @@ impl TerminalView {
 
     pub fn feed(&mut self, ctx: &egui::Context, bytes: &[u8]) {
         self.processor.advance(&mut self.term, bytes);
+        self.update_alt_stamps();
         self.recorder.feed(bytes);
         ctx.request_repaint();
+    }
+
+    /// 取出终端对程序查询的应答，调用方负责写回会话。
+    pub fn take_replies(&mut self) -> Vec<u8> {
+        std::mem::take(&mut *self.replies.borrow_mut())
+    }
+
+    /// 上翻、搜索前把屏幕窗口里的待定行提交进历史。
+    pub fn flush_history(&mut self) {
+        self.recorder.flush();
+    }
+
+    /// 备屏没有历史行，用 alacritty 的损坏行记录每一行最后一次更新时间。
+    fn update_alt_stamps(&mut self) {
+        if !self.term.mode().contains(TermMode::ALT_SCREEN) {
+            self.alt_stamps.clear();
+            self.term.reset_damage();
+            return;
+        }
+        if self.alt_stamps.len() != self.size.lines {
+            self.alt_stamps = vec![None; self.size.lines];
+        }
+        let now = now_ms();
+        match self.term.damage() {
+            TermDamage::Full => {
+                for stamp in &mut self.alt_stamps {
+                    *stamp = Some(now);
+                }
+            }
+            TermDamage::Partial(lines) => {
+                for bounds in lines {
+                    if let Some(stamp) = self.alt_stamps.get_mut(bounds.line) {
+                        *stamp = Some(now);
+                    }
+                }
+            }
+        }
+        self.term.reset_damage();
+    }
+
+    fn mouse_report(&self) -> Option<MouseReport> {
+        let mode = self.term.mode();
+        let tracking = if mode.contains(TermMode::MOUSE_MOTION) {
+            MouseTracking::Motion
+        } else if mode.contains(TermMode::MOUSE_DRAG) {
+            MouseTracking::Drag
+        } else if mode.contains(TermMode::MOUSE_REPORT_CLICK) {
+            MouseTracking::Click
+        } else {
+            return None;
+        };
+        let encoding = if mode.contains(TermMode::SGR_MOUSE) {
+            MouseEncoding::Sgr
+        } else if mode.contains(TermMode::UTF8_MOUSE) {
+            MouseEncoding::Utf8
+        } else {
+            MouseEncoding::Legacy
+        };
+        Some(MouseReport { tracking, encoding })
     }
 
     pub fn history_len(&self) -> usize {
@@ -939,6 +1220,7 @@ impl TerminalView {
     }
 
     pub fn focus_seq(&mut self, seq: u64) {
+        self.recorder.flush();
         let Some(last) = self.recorder.history().last_seq() else {
             return;
         };
@@ -1006,6 +1288,8 @@ impl TerminalView {
             };
             (metrics.cell_width, metrics.row_height, gutter)
         };
+        self.cell_width = cell_width;
+        self.cell_height = row_height;
         let scrollbar_hit = Rect::from_min_max(
             Pos2::new(rect.right() - SCROLLBAR_WIDTH, rect.top()),
             rect.max,
@@ -1018,9 +1302,17 @@ impl TerminalView {
 
         let columns = ((content.width() / cell_width).floor() as usize).max(2);
         let lines = ((content.height() / row_height).floor() as usize).max(1);
+        self.viewport.set((
+            lines.min(u16::MAX as usize) as u16,
+            columns.min(u16::MAX as usize) as u16,
+            cell_width.round().clamp(0.0, u16::MAX as f32) as u16,
+            row_height.round().clamp(0.0, u16::MAX as f32) as u16,
+        ));
         if columns != self.size.columns || lines != self.size.lines {
             self.size = TermSize { lines, columns };
             self.term.resize(self.size);
+            self.recorder.set_size(lines, columns);
+            self.alt_stamps = vec![None; lines];
             self.scroll_acc = 0.0;
         }
 
@@ -1029,20 +1321,70 @@ impl TerminalView {
                 .send_viewport_cmd(egui::ViewportCommand::IMEAllowed(true));
         }
 
+        let mut wheel = Vec::new();
         if response.hovered() {
-            let (delta, shift) =
-                ui.input(|input| (input.smooth_scroll_delta, input.modifiers.shift));
+            let (delta, shift, modifiers) = ui.input(|input| {
+                (
+                    input.smooth_scroll_delta,
+                    input.modifiers.shift,
+                    input.modifiers,
+                )
+            });
             let delta = if shift { delta.x } else { delta.y };
             self.scroll_acc += delta;
             let rows = (self.scroll_acc / row_height).trunc() as i32;
             if rows != 0 {
                 self.scroll_acc -= rows as f32 * row_height;
-                self.scroll_history(rows);
-                ui.ctx().request_repaint();
+                if !shift && self.mouse_report().is_some() {
+                    if let Some(pos) = ui.input(|input| input.pointer.hover_pos()) {
+                        if let Some(cell) = cell_at(
+                            content,
+                            cell_width,
+                            row_height,
+                            columns,
+                            lines,
+                            pos,
+                        ) {
+                            let report = self.mouse_report().unwrap();
+                            let code = (if rows > 0 { 64 } else { 65 })
+                                + mouse_modifiers(modifiers);
+                            for _ in 0..rows.unsigned_abs() {
+                                push_mouse_report(
+                                    &mut wheel,
+                                    report.encoding,
+                                    code,
+                                    cell.0,
+                                    cell.1,
+                                    false,
+                                );
+                            }
+                        }
+                    }
+                    ui.ctx().request_repaint();
+                } else if !shift
+                    && self.term.mode().contains(TermMode::ALT_SCREEN)
+                    && self.term.mode().contains(TermMode::ALTERNATE_SCROLL)
+                {
+                    let app_cursor = self.term.mode().contains(TermMode::APP_CURSOR);
+                    let key = if rows > 0 { b'A' } else { b'B' };
+                    for _ in 0..rows.unsigned_abs() {
+                        if app_cursor {
+                            wheel.extend_from_slice(&[0x1b, b'O', key]);
+                        } else {
+                            wheel.extend_from_slice(&[0x1b, b'[', key]);
+                        }
+                    }
+                    ui.ctx().request_repaint();
+                } else {
+                    self.scroll_history(rows);
+                    ui.ctx().request_repaint();
+                }
             }
         }
 
         let mut input = self.collect_input(ui, &response, view.capture_keys);
+        input.extend(self.collect_mouse(ui, &response));
+        input.extend(wheel);
 
         self.layout_view(ui, content, view.highlighter);
         self.handle_pointer(
@@ -1111,7 +1453,46 @@ impl TerminalView {
             );
         }
         self.draw_scrollbar(ui, rect, scrollbar_hit);
+        if response.has_focus() {
+            self.report_ime_caret(ui, content, cell_width, row_height);
+        }
         input
+    }
+
+    /// 把输入法的候选框定位到终端光标所在单元格。
+    fn report_ime_caret(
+        &self,
+        ui: &egui::Ui,
+        content: Rect,
+        cell_width: f32,
+        row_height: f32,
+    ) {
+        let grid = self.term.grid();
+        let row = (grid.cursor.point.line.0 + grid.display_offset() as i32)
+            .clamp(0, self.size.lines.saturating_sub(1) as i32);
+        let column = grid
+            .cursor
+            .point
+            .column
+            .0
+            .min(self.size.columns.saturating_sub(1));
+        let caret = Rect::from_min_size(
+            Pos2::new(
+                content.left() + column as f32 * cell_width,
+                content.top() + row as f32 * row_height,
+            ),
+            Vec2::new(cell_width, row_height),
+        );
+        let to_global = ui
+            .ctx()
+            .layer_transform_to_global(ui.layer_id())
+            .unwrap_or_default();
+        ui.ctx().output_mut(|output| {
+            output.ime = Some(egui::output::IMEOutput {
+                rect: to_global * caret,
+                cursor_rect: to_global * caret,
+            });
+        });
     }
 
     /// 重新排当前历史视图，鼠标选中和绘制共用这一份行布局。
@@ -1188,13 +1569,41 @@ impl TerminalView {
         }
 
         if self.term.mode().contains(TermMode::ALT_SCREEN) {
+            let grid = self.term.grid();
+            let offset = grid.display_offset() as i32;
+            for (row, epoch) in self.alt_stamps.iter().enumerate() {
+                let Some(epoch) = epoch else {
+                    continue;
+                };
+                if row >= self.size.lines {
+                    break;
+                }
+                let cells = &grid[Line(row as i32 - offset)];
+                if !row_has_content(cells, self.size.columns) {
+                    continue;
+                }
+                let text = stamp::text(*epoch);
+                if text.is_empty() {
+                    continue;
+                }
+                painter.text(
+                    Pos2::new(
+                        x,
+                        content.top() + row as f32 * row_height + row_height * 0.5,
+                    ),
+                    Align2::RIGHT_CENTER,
+                    text,
+                    font.clone(),
+                    stamp_color(),
+                );
+            }
             return;
         }
         let cursor_row = self.term.grid().cursor.point.line.0
             + self.term.grid().display_offset() as i32;
         let stamps = stamp::live_stamps(
             self.recorder.history(),
-            self.recorder.current_width(),
+            &self.recorder.pending_above(),
             self.recorder.current_started_ms(),
             cursor_row,
             self.size.lines,
@@ -1240,8 +1649,23 @@ impl TerminalView {
             )
         });
 
+        let forwarding = self.mouse_report().is_some()
+            && !ui.input(|input| input.modifiers.shift);
         if pressed && self.last_rect.contains(pos) {
             response.request_focus();
+            // 鼠标点击发生在 gained_focus 检查之后，必须在这里重新启用输入法上下文
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::IMEAllowed(true));
+        }
+        if forwarding {
+            self.history_selection = None;
+            self.term.selection = None;
+            self.grid_selecting = false;
+            self.history_selecting = false;
+            return;
+        }
+
+        if pressed && self.last_rect.contains(pos) {
             self.history_selection = None;
             self.term.selection = None;
             self.grid_selecting = false;
@@ -1458,6 +1882,7 @@ impl TerminalView {
     }
 
     fn select_all(&mut self) {
+        self.recorder.flush();
         let history = self.recorder.history();
         if let Some(last) = history.last_seq() {
             let end = history.get(last).map_or(0, |line| line.text().len());
@@ -1611,6 +2036,7 @@ impl TerminalView {
     }
 
     fn scroll_history(&mut self, steps: i32) {
+        self.recorder.flush();
         let Some(last) = self.recorder.history().last_seq() else {
             self.history_view = None;
             return;
@@ -1734,6 +2160,109 @@ impl TerminalView {
             self.scroll_history(scroll_steps);
             ui.ctx().request_repaint();
         }
+        out
+    }
+
+    /// 程序开启鼠标上报后，把按键、松开和拖拽移动编码成终端协议字节。
+    fn collect_mouse(&mut self, ui: &egui::Ui, response: &egui::Response) -> Vec<u8> {
+        let mut out = Vec::new();
+        let Some(report) = self.mouse_report() else {
+            self.mouse_button = None;
+            self.last_mouse_cell = None;
+            return out;
+        };
+        if ui.input(|input| input.modifiers.shift) {
+            self.mouse_button = None;
+            self.last_mouse_cell = None;
+            return out;
+        }
+        let content = self.content_rect;
+        let cell_width = self.cell_width;
+        let row_height = self.cell_height;
+        let columns = self.size.columns;
+        let lines = self.size.lines;
+
+        let mut buttons = Vec::new();
+        if response.contains_pointer() || self.mouse_button.is_some() {
+            ui.input(|input| {
+                for event in &input.events {
+                    let Event::PointerButton {
+                        pos,
+                        button,
+                        pressed,
+                        modifiers,
+                    } = event
+                    else {
+                        continue;
+                    };
+                    if *button == PointerButton::Secondary {
+                        continue;
+                    }
+                    buttons.push((*pos, *button, *pressed, *modifiers));
+                }
+            });
+        }
+        for (pos, button, pressed, modifiers) in buttons {
+            let Some(code) = button_code(button) else {
+                continue;
+            };
+            let cell = if pressed {
+                cell_at(content, cell_width, row_height, columns, lines, pos)
+            } else if self.mouse_button.is_some() {
+                Some(cell_in(content, cell_width, row_height, columns, lines, pos))
+            } else {
+                None
+            };
+            let Some((column, row)) = cell else {
+                continue;
+            };
+            push_mouse_report(
+                &mut out,
+                report.encoding,
+                code + mouse_modifiers(modifiers),
+                column,
+                row,
+                !pressed,
+            );
+            if pressed {
+                self.mouse_button = Some(button);
+                self.last_mouse_cell = Some((column, row));
+            } else {
+                self.mouse_button = None;
+            }
+        }
+
+        let want_motion = match report.tracking {
+            MouseTracking::Click => false,
+            MouseTracking::Drag => self.mouse_button.is_some(),
+            MouseTracking::Motion => true,
+        };
+        if !want_motion {
+            return out;
+        }
+        let Some(pos) = ui.input(|input| input.pointer.hover_pos()) else {
+            self.last_mouse_cell = None;
+            return out;
+        };
+        if report.tracking == MouseTracking::Motion && !response.contains_pointer() {
+            self.last_mouse_cell = None;
+            return out;
+        }
+        let (column, row) = cell_in(content, cell_width, row_height, columns, lines, pos);
+        if self.last_mouse_cell == Some((column, row)) {
+            return out;
+        }
+        self.last_mouse_cell = Some((column, row));
+        let code = self.mouse_button.and_then(button_code).unwrap_or(3);
+        let modifiers = ui.input(|input| input.modifiers);
+        push_mouse_report(
+            &mut out,
+            report.encoding,
+            code + 32 + mouse_modifiers(modifiers),
+            column,
+            row,
+            false,
+        );
         out
     }
 }
@@ -2024,6 +2553,7 @@ fn cell_colors(cell: &Cell) -> (Color32, Color32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alacritty_terminal::event::VoidListener;
 
     #[test]
     fn paste_normalizes_line_endings() {
@@ -2145,5 +2675,72 @@ mod tests {
         }
         view.scroll_history(1);
         assert!(view.history_view.is_some());
+    }
+
+    #[test]
+    fn encodes_sgr_mouse_reports() {
+        let mut out = Vec::new();
+        push_mouse_report(&mut out, MouseEncoding::Sgr, 0, 4, 2, false);
+        assert_eq!(out, b"\x1b[<0;5;3M");
+        out.clear();
+        push_mouse_report(&mut out, MouseEncoding::Sgr, 0, 4, 2, true);
+        assert_eq!(out, b"\x1b[<0;5;3m");
+    }
+
+    #[test]
+    fn encodes_legacy_wheel_report() {
+        let mut out = Vec::new();
+        push_mouse_report(&mut out, MouseEncoding::Legacy, 64, 0, 0, false);
+        assert_eq!(out, b"\x1b[M`!!");
+    }
+
+    #[test]
+    fn replies_to_device_attributes_query() {
+        let mut view = TerminalView::new(13.0, 100);
+        let ctx = egui::Context::default();
+        view.feed(&ctx, b"\x1b[0c");
+        assert_eq!(view.take_replies(), b"\x1b[?6c");
+    }
+
+    #[test]
+    fn replies_to_cursor_position_query() {
+        let mut view = TerminalView::new(13.0, 100);
+        let ctx = egui::Context::default();
+        view.feed(&ctx, b"\x1b[6n");
+        assert_eq!(view.take_replies(), b"\x1b[1;1R");
+    }
+
+    #[test]
+    fn replies_to_text_area_size_query() {
+        let mut view = TerminalView::new(13.0, 100);
+        let ctx = egui::Context::default();
+        view.feed(&ctx, b"\x1b[18t");
+        assert_eq!(view.take_replies(), b"\x1b[8;24;80t");
+    }
+
+    #[test]
+    fn replies_to_background_color_query() {
+        let mut view = TerminalView::new(13.0, 100);
+        let ctx = egui::Context::default();
+        view.feed(&ctx, b"\x1b]11;?\x1b\\");
+        let replies = view.take_replies();
+        assert!(replies.starts_with(b"\x1b]11;rgb:"), "{replies:?}");
+        assert!(replies.ends_with(b"\x1b\\"), "{replies:?}");
+    }
+
+    #[test]
+    fn alt_screen_rows_get_stamps_and_clear_on_exit() {
+        let ctx = egui::Context::default();
+        let mut view = TerminalView::new(13.0, 100);
+        view.size = TermSize {
+            lines: 4,
+            columns: 20,
+        };
+        view.term.resize(view.size);
+        view.feed(&ctx, b"\x1b[?1049hfirst\r\nsecond");
+        assert_eq!(view.alt_stamps.len(), 4);
+        assert!(view.alt_stamps.iter().any(Option::is_some));
+        view.feed(&ctx, b"\x1b[?1049l");
+        assert!(view.alt_stamps.is_empty());
     }
 }

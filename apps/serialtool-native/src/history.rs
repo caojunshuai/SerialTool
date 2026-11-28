@@ -17,6 +17,8 @@ use crate::palette::{bg, fg, indexed_color};
 
 /// 单行超过该字节数时强制收行，避免无换行数据无限增长
 const MAX_LINE_BYTES: usize = 8 * 1024;
+/// 制表位宽度
+const TAB_WIDTH: usize = 8;
 /// 文本块大小：整块分配、整块释放
 const TEXT_CHUNK_BYTES: usize = 256 * 1024;
 /// 样式段块容量
@@ -585,11 +587,27 @@ impl HistoryRecorder {
     }
 
     pub fn current_started_ms(&self) -> i64 {
-        self.state.line_started_ms
+        self.state.current_epoch()
     }
 
-    pub fn current_width(&self) -> u32 {
-        self.state.width.min(u32::MAX as usize) as u32
+    /// 光标以上各待定屏幕行的时间戳，自上而下。
+    pub fn pending_above(&self) -> Vec<i64> {
+        self.state
+            .rows
+            .iter()
+            .take(self.state.row)
+            .map(|row| row.epoch_ms)
+            .collect()
+    }
+
+    /// 把光标以上的待定行提交进历史；上翻、搜索前调用。
+    pub fn flush(&mut self) {
+        self.state.flush_above();
+    }
+
+    /// 终端尺寸变化：行数决定窗口高度。
+    pub fn set_size(&mut self, height: usize, columns: usize) {
+        self.state.set_size(height, columns);
     }
 
     pub fn set_capacity(&mut self, cap: usize) {
@@ -597,122 +615,302 @@ impl HistoryRecorder {
     }
 
     pub fn clear(&mut self) {
-        self.state.history.clear();
-        self.state.reset_line();
-        self.state.line_started_ms = now_ms();
+        self.state.reset_screen();
+    }
+}
+
+/// 屏幕窗口里的一格。宽字符的右半格 tail 为 true，不进入文本。
+#[derive(Clone, Copy, Debug)]
+struct ScreenCell {
+    c: char,
+    style: Style,
+    tail: bool,
+}
+
+impl ScreenCell {
+    fn blank(style: Style) -> Self {
+        Self {
+            c: ' ',
+            style,
+            tail: false,
+        }
+    }
+}
+
+/// 屏幕窗口的一行，按列编号，cells[列号] 就是该列的格子。
+#[derive(Clone, Debug)]
+struct ScreenRow {
+    cells: Vec<ScreenCell>,
+    /// 由上一行自动换行而来，与上一行属于同一条逻辑行
+    continued: bool,
+    epoch_ms: i64,
+}
+
+impl ScreenRow {
+    fn new(epoch_ms: i64) -> Self {
+        Self {
+            cells: Vec::new(),
+            continued: false,
+            epoch_ms,
+        }
+    }
+
+    /// 在 column 处写入一个字符，覆盖原有内容。
+    fn put(&mut self, column: usize, c: char, style: Style, wide: bool) {
+        let needed = column + if wide { 2 } else { 1 };
+        while self.cells.len() < needed {
+            self.cells.push(ScreenCell::blank(style));
+        }
+        self.cells[column] = ScreenCell {
+            c,
+            style,
+            tail: false,
+        };
+        if wide {
+            self.cells[column + 1] = ScreenCell {
+                c: ' ',
+                style,
+                tail: true,
+            };
+        }
+    }
+
+    /// 清掉从 column 到行尾的内容。
+    fn truncate_to(&mut self, column: usize) {
+        if self.cells.len() > column {
+            self.cells.truncate(column);
+        }
+    }
+
+    /// 用空格覆盖 [start, end)。
+    fn erase(&mut self, start: usize, end: usize, style: Style) {
+        let end = end.min(self.cells.len());
+        for cell in self.cells.iter_mut().take(end).skip(start) {
+            *cell = ScreenCell::blank(style);
+        }
+    }
+
+    /// 把本行文字追加到 text，样式段按合并后的字节偏移记录。
+    fn append_text(&self, text: &mut String, spans: &mut Vec<StyleSpan>) {
+        let mut run: Option<(Style, usize)> = None;
+        for cell in &self.cells {
+            if cell.tail {
+                continue;
+            }
+            match run {
+                Some((style, start)) if style == cell.style => {
+                    let _ = start;
+                }
+                Some((style, start)) => {
+                    if start < text.len() {
+                        spans.push(StyleSpan {
+                            start,
+                            end: text.len(),
+                            style,
+                        });
+                    }
+                    run = Some((cell.style, text.len()));
+                }
+                None => run = Some((cell.style, text.len())),
+            }
+            text.push(cell.c);
+        }
+        if let Some((style, start)) = run {
+            if start < text.len() {
+                spans.push(StyleSpan {
+                    start,
+                    end: text.len(),
+                    style,
+                });
+            }
+        }
     }
 }
 
 struct RecorderState {
     history: HistoryBuffer,
-    text: String,
-    spans: Vec<StyleSpan>,
-    span_start: usize,
-    open_style: Option<Style>,
+    /// 屏幕窗口：最多 height 行，rows[row] 是光标行
+    rows: Vec<ScreenRow>,
+    row: usize,
+    col: usize,
+    height: usize,
+    columns: usize,
+    /// 已滚出窗口、尚未凑齐整条逻辑行的行
+    carry: Vec<ScreenRow>,
+    /// OSC 133;A 标记的提示符起始行，重绘会回到这一行，提交时保留
+    block_start: Option<usize>,
+    saved_cursor: Option<(usize, usize)>,
     style: Style,
-    width: usize,
     alt_screen: bool,
-    /// 当前行开始接收的时间
-    line_started_ms: i64,
-    /// \r 之后还没遇到下一个字符：遇到 \n 说明是 CRLF，遇到打印字符则整行重写
-    cr_pending: bool,
 }
 
 impl RecorderState {
     fn new(capacity: usize) -> Self {
         Self {
             history: HistoryBuffer::new(capacity),
-            text: String::new(),
-            spans: Vec::new(),
-            span_start: 0,
-            open_style: None,
+            rows: vec![ScreenRow::new(now_ms())],
+            row: 0,
+            col: 0,
+            height: 24,
+            columns: 80,
+            carry: Vec::new(),
+            block_start: None,
+            saved_cursor: None,
             style: Style::default(),
-            width: 0,
             alt_screen: false,
-            line_started_ms: now_ms(),
-            cr_pending: false,
         }
     }
 
-    fn push_char(&mut self, c: char) {
+    fn current_epoch(&self) -> i64 {
+        self.rows
+            .get(self.row)
+            .map_or_else(now_ms, |row| row.epoch_ms)
+    }
+
+    fn ensure_row(&mut self) {
+        while self.rows.len() <= self.row {
+            let epoch = now_ms();
+            self.rows.push(ScreenRow::new(epoch));
+        }
+    }
+
+    fn set_size(&mut self, height: usize, columns: usize) {
+        self.height = height.max(1);
+        self.columns = columns.max(1);
+        while self.rows.len() > self.height {
+            let row = self.rows.remove(0);
+            self.carry.push(row);
+            if !self.rows.first().is_some_and(|row| row.continued) {
+                self.commit_carry();
+            }
+            self.row = self.row.saturating_sub(1);
+            self.block_start = self.block_start.and_then(|start| start.checked_sub(1));
+        }
+    }
+
+    fn reset_screen(&mut self) {
+        self.history.clear();
+        self.rows.clear();
+        self.rows.push(ScreenRow::new(now_ms()));
+        self.row = 0;
+        self.col = 0;
+        self.carry.clear();
+        self.block_start = None;
+        self.saved_cursor = None;
+    }
+
+    fn print_char(&mut self, c: char) {
         if self.alt_screen {
             return;
         }
-        if self.cr_pending {
-            self.reset_line();
+        let width = c.width().unwrap_or(0);
+        if width == 0 {
+            return;
         }
-        if self.text.len() >= MAX_LINE_BYTES {
-            self.finish_line();
+        if self.columns > 0 && self.col + width > self.columns {
+            self.wrap();
         }
-        if self.open_style != Some(self.style) {
-            self.close_span();
-            self.span_start = self.text.len();
-            self.open_style = Some(self.style);
-        }
-        self.text.push(c);
-        self.width += c.width().unwrap_or(0);
+        self.ensure_row();
+        let style = self.style;
+        self.rows[self.row].put(self.col, c, style, width == 2);
+        self.col += width;
     }
 
-    fn close_span(&mut self) {
-        if let Some(style) = self.open_style.take() {
-            if self.span_start < self.text.len() {
-                self.spans.push(StyleSpan {
-                    start: self.span_start,
-                    end: self.text.len(),
-                    style,
-                });
+    /// 自动换行：进入下一屏幕行，并标记为同一条逻辑行的续行。
+    fn wrap(&mut self) {
+        self.col = 0;
+        if self.row + 1 >= self.height {
+            self.scroll();
+        } else {
+            self.row += 1;
+            self.ensure_row();
+        }
+        self.rows[self.row].continued = true;
+    }
+
+    fn line_feed(&mut self) {
+        self.col = 0;
+        if self.row + 1 >= self.height {
+            self.scroll();
+        } else {
+            self.row += 1;
+            self.ensure_row();
+            self.rows[self.row].continued = false;
+        }
+    }
+
+    /// 窗口底部换行：最旧一行滚出屏幕，凑齐逻辑行后进历史。
+    fn scroll(&mut self) {
+        let row = self.rows.remove(0);
+        self.carry.push(row);
+        if !self.rows.first().is_some_and(|row| row.continued) {
+            self.commit_carry();
+        }
+        self.rows.push(ScreenRow::new(now_ms()));
+        self.row = self.rows.len().saturating_sub(1);
+        self.block_start = self.block_start.and_then(|start| start.checked_sub(1));
+        if self.carry_columns() >= MAX_LINE_BYTES {
+            self.commit_carry();
+            if let Some(first) = self.rows.first_mut() {
+                first.continued = false;
             }
         }
     }
 
-    fn finish_line(&mut self) {
-        if self.alt_screen {
-            self.reset_line();
+    fn carry_columns(&self) -> usize {
+        self.carry.iter().map(|row| row.cells.len()).sum()
+    }
+
+    fn commit_carry(&mut self) {
+        if self.carry.is_empty() {
             return;
         }
-        self.close_span();
-        let width = self.width.min(u32::MAX as usize) as u32;
-        let spans = std::mem::take(&mut self.spans);
-        self.history
-            .push_line(&self.text, spans, self.line_started_ms, width);
-        self.text.clear();
-        self.span_start = 0;
-        self.width = 0;
-        self.line_started_ms = now_ms();
-        self.cr_pending = false;
+        let rows = std::mem::take(&mut self.carry);
+        let epoch = rows.first().map_or_else(now_ms, |row| row.epoch_ms);
+        let mut text = String::new();
+        let mut spans = Vec::new();
+        let mut columns = 0usize;
+        for row in &rows {
+            row.append_text(&mut text, &mut spans);
+            columns += row.cells.len();
+        }
+        let width = columns.min(u32::MAX as usize) as u32;
+        self.history.push_line(&text, spans, epoch, width);
     }
 
-    fn reset_line(&mut self) {
-        self.text.clear();
-        self.spans.clear();
-        self.span_start = 0;
-        self.open_style = None;
-        self.width = 0;
-        self.cr_pending = false;
-    }
-
-    fn backspace(&mut self) {
-        let Some(c) = self.text.pop() else {
-            return;
-        };
-        self.width = self.width.saturating_sub(c.width().unwrap_or(0));
-        let len = self.text.len();
-        while let Some(span) = self.spans.last() {
-            if span.end > len {
-                self.spans.pop();
-            } else {
-                break;
+    /// 提交光标以上的行；光标所在逻辑行和当前提示符块保留，程序重绘时还能覆盖。
+    fn flush_above(&mut self) {
+        let mut cursor_start = self.row;
+        while cursor_start > 0 && self.rows[cursor_start].continued {
+            cursor_start -= 1;
+        }
+        let mut start = self.block_start.unwrap_or(cursor_start).min(cursor_start);
+        let mut removed = 0usize;
+        while start > 0 {
+            let row = self.rows.remove(0);
+            start -= 1;
+            removed += 1;
+            self.row = self.row.saturating_sub(1);
+            self.carry.push(row);
+            if !self.rows.first().is_some_and(|row| row.continued) {
+                self.commit_carry();
             }
         }
-        if self.span_start > len {
-            self.span_start = len;
+        if removed > 0 {
+            self.block_start = self.block_start.and_then(|block| block.checked_sub(removed));
         }
     }
 
     fn tab(&mut self) {
-        let next = (self.width / 8 + 1) * 8;
-        while self.width < next && self.text.len() < MAX_LINE_BYTES {
-            self.push_char(' ');
+        let next = (self.col / TAB_WIDTH + 1) * TAB_WIDTH;
+        self.ensure_row();
+        let style = self.style;
+        while self.col < next && self.col < self.columns {
+            let column = self.col;
+            if column >= self.rows[self.row].cells.len() {
+                self.rows[self.row].put(column, ' ', style, false);
+            }
+            self.col += 1;
         }
     }
 
@@ -784,22 +982,32 @@ impl RecorderState {
             i += 1;
         }
     }
+
+    fn cursor_up(&mut self, lines: usize) {
+        self.row = self.row.saturating_sub(lines);
+        self.ensure_row();
+    }
+
+    fn cursor_down(&mut self, lines: usize) {
+        self.row = (self.row + lines).min(self.height.saturating_sub(1));
+        self.ensure_row();
+    }
 }
 
 impl Perform for RecorderState {
     fn print(&mut self, c: char) {
-        self.push_char(c);
+        self.print_char(c);
     }
 
     fn execute(&mut self, byte: u8) {
+        if self.alt_screen {
+            return;
+        }
         match byte {
-            b'\n' => {
-                self.cr_pending = false;
-                self.finish_line();
-            }
-            b'\r' => self.cr_pending = true,
+            b'\n' | 0x0b | 0x0c => self.line_feed(),
+            b'\r' => self.col = 0,
             b'\t' => self.tab(),
-            0x08 => self.backspace(),
+            0x08 => self.col = self.col.saturating_sub(1),
             _ => {}
         }
     }
@@ -811,42 +1019,129 @@ impl Perform for RecorderState {
         _ignore: bool,
         action: char,
     ) {
-        match action {
-            'm' => {
-                let values = flatten(params);
-                self.apply_sgr(&values);
-            }
-            'J' => {
-                let values = flatten(params);
-                let mode = values.first().copied().unwrap_or(0);
-                if mode == 2 || mode == 3 {
-                    self.history.clear();
-                    self.reset_line();
-                }
-            }
-            'K' => {
-                let values = flatten(params);
-                if values.first().copied().unwrap_or(0) == 2 {
-                    self.reset_line();
-                }
-            }
-            'h' | 'l' if intermediates.first() == Some(&b'?') => {
+        if intermediates.first() == Some(&b'?') {
+            if matches!(action, 'h' | 'l') {
                 let enter = action == 'h';
                 for group in params.iter() {
                     if matches!(group.first(), Some(47) | Some(1047) | Some(1049)) {
                         self.alt_screen = enter;
-                        self.reset_line();
                     }
+                }
+            }
+            return;
+        }
+        // 其余带中间字节的序列（如 `CSI > 4;1 m` 的 XTMODKEYS）不是 SGR/光标控制，忽略
+        if self.alt_screen || !intermediates.is_empty() {
+            return;
+        }
+        let values = flatten(params);
+        let count = || values.first().copied().unwrap_or(1).max(1) as usize;
+        match action {
+            'm' => self.apply_sgr(&values),
+            'A' => {
+                let lines = count();
+                self.cursor_up(lines);
+            }
+            'B' => {
+                let lines = count();
+                self.cursor_down(lines);
+            }
+            'C' => {
+                let columns = count();
+                self.col = (self.col + columns).min(self.columns.saturating_sub(1));
+            }
+            'D' => {
+                let columns = count();
+                self.col = self.col.saturating_sub(columns);
+            }
+            'E' => {
+                let lines = count();
+                self.cursor_down(lines);
+                self.col = 0;
+            }
+            'F' => {
+                let lines = count();
+                self.cursor_up(lines);
+                self.col = 0;
+            }
+            'G' => {
+                let column = count();
+                self.col = (column - 1).min(self.columns.saturating_sub(1));
+            }
+            'd' => {
+                let line = count();
+                self.row = (line - 1).min(self.height.saturating_sub(1));
+                self.ensure_row();
+            }
+            'H' | 'f' => {
+                let line = count();
+                let column = values.get(1).copied().unwrap_or(1).max(1) as usize;
+                self.row = (line - 1).min(self.height.saturating_sub(1));
+                self.col = (column - 1).min(self.columns.saturating_sub(1));
+                self.ensure_row();
+            }
+            'J' => {
+                let mode = values.first().copied().unwrap_or(0);
+                self.ensure_row();
+                match mode {
+                    0 => {
+                        self.rows[self.row].truncate_to(self.col);
+                        for row in self.rows.iter_mut().skip(self.row + 1) {
+                            row.cells.clear();
+                        }
+                    }
+                    1 => {
+                        for row in self.rows.iter_mut().take(self.row) {
+                            row.cells.clear();
+                        }
+                        let style = self.style;
+                        self.rows[self.row].erase(0, self.col, style);
+                    }
+                    _ => self.reset_screen(),
+                }
+            }
+            'K' => {
+                let mode = values.first().copied().unwrap_or(0);
+                self.ensure_row();
+                let style = self.style;
+                let col = self.col;
+                match mode {
+                    0 => self.rows[self.row].truncate_to(col),
+                    1 => self.rows[self.row].erase(0, col, style),
+                    _ => self.rows[self.row].cells.clear(),
+                }
+            }
+            's' => self.saved_cursor = Some((self.row, self.col)),
+            'u' => {
+                if let Some((row, col)) = self.saved_cursor {
+                    self.row = row.min(self.height.saturating_sub(1));
+                    self.col = col.min(self.columns.saturating_sub(1));
+                    self.ensure_row();
                 }
             }
             _ => {}
         }
     }
 
+    fn osc_dispatch(&mut self, params: &[&[u8]], _bell_terminated: bool) {
+        if self.alt_screen {
+            return;
+        }
+        if params.first() != Some(&&b"133"[..]) {
+            return;
+        }
+        match params.get(1).and_then(|value| value.first()).copied() {
+            // 提示符开始输出；fish/tide 重绘时会回到这一行
+            Some(b'A') => self.block_start = Some(self.row),
+            // 命令开始执行或结束，提示符不会再被重写
+            Some(b'C') | Some(b'D') => self.block_start = None,
+            _ => {}
+        }
+    }
+
     fn esc_dispatch(&mut self, _intermediates: &[u8], _ignore: bool, byte: u8) {
         if byte == b'c' {
-            self.history.clear();
-            self.reset_line();
+            self.reset_screen();
             self.style = Style::default();
             self.alt_screen = false;
         }
@@ -891,6 +1186,12 @@ mod tests {
         HistoryRecorder::new(100)
     }
 
+    /// 喂数据后立即提交待定行，测试按“已滚出屏幕”的口径看历史
+    fn feed(recorder: &mut HistoryRecorder, bytes: &[u8]) {
+        recorder.feed(bytes);
+        recorder.flush();
+    }
+
     fn line_at(history: &HistoryBuffer, seq: u64) -> LineView<'_> {
         history.get(seq).expect("历史行不存在")
     }
@@ -898,7 +1199,7 @@ mod tests {
     #[test]
     fn splits_lines_and_records_styles() {
         let mut recorder = recorder();
-        recorder.feed(b"\x1b[31mERROR\x1b[0m ok\r\nnext");
+        feed(&mut recorder, b"\x1b[31mERROR\x1b[0m ok\r\nnext");
         let history = recorder.history();
         assert_eq!(history.len(), 1);
         let line = line_at(history, 0);
@@ -912,36 +1213,118 @@ mod tests {
     #[test]
     fn default_style_spans_are_not_stored() {
         let mut recorder = recorder();
-        recorder.feed(b"\x1b[0mplain text\n");
+        feed(&mut recorder, b"\x1b[0mplain text\n");
         let line = line_at(recorder.history(), 0);
         assert!(line.spans.is_empty());
     }
 
     #[test]
-    fn carriage_return_replaces_line() {
+    fn carriage_return_overwrites_from_start() {
         let mut recorder = recorder();
-        recorder.feed(b"abc\rxy\n");
-        assert_eq!(line_at(recorder.history(), 0).text(), "xy");
+        feed(&mut recorder, b"abc\rxy\n");
+        assert_eq!(line_at(recorder.history(), 0).text(), "xyc");
     }
 
     #[test]
     fn backspace_removes_previous_char() {
         let mut recorder = recorder();
-        recorder.feed(b"ab\x08c\n");
+        feed(&mut recorder, b"ab\x08c\n");
         assert_eq!(line_at(recorder.history(), 0).text(), "ac");
+    }
+
+    #[test]
+    fn fish_prompt_repaint_does_not_duplicate_lines() {
+        let mut recorder = recorder();
+        recorder.feed(b"\x1b[90m-----\x1b[0m\r\n[10:00:00] js@host /w\r\n> ");
+        // 窗口变化后 fish 上移两行、清行、重印提示符，不产生新行
+        recorder.feed(b"\r\x1b[A\x1b[A\x1b[K\x1b[90m-----\x1b[0m\r\n[10:00:01] js@host /w\r\n> ");
+        recorder.flush();
+        let history = recorder.history();
+        assert_eq!(history.len(), 2);
+        assert_eq!(line_at(history, 0).text(), "-----");
+        assert_eq!(line_at(history, 1).text(), "[10:00:01] js@host /w");
+    }
+
+    #[test]
+    fn xtmodkeys_is_not_sgr() {
+        let mut recorder = recorder();
+        feed(&mut recorder, b"\x1b[>4;1mplain text\r\n");
+        let line = line_at(recorder.history(), 0);
+        assert_eq!(line.text(), "plain text");
+        assert!(line.spans.is_empty());
+
+        // 中途开启/关闭修改键模式，不应把提示符记成下划线
+        let mut second = self::recorder();
+        feed(&mut second, b"\x1b[>4;1m[10:00:00] js@host /w\r\n> \x1b[>4;0mok\r\n");
+        let history = second.history();
+        assert_eq!(history.len(), 2);
+        assert!(line_at(history, 0).spans.is_empty());
+        assert!(line_at(history, 1).spans.is_empty());
+    }
+
+    #[test]
+    fn flush_keeps_current_prompt_block() {
+        let mut recorder = recorder();
+        recorder.feed(b"out\r\n\x1b]133;A\x07-----\r\n> ");
+        recorder.flush();
+        assert_eq!(recorder.history().len(), 1);
+        // 提示符块还在窗口里，重绘不会留下重复行
+        recorder.feed(b"\r\x1b[A\x1b[K-----\r\n> ");
+        recorder.flush();
+        assert_eq!(recorder.history().len(), 1);
+        // 命令开始执行后，提示符块可以提交
+        recorder.feed(b"\x1b]133;C\x07\r\nnext\r\n");
+        recorder.flush();
+        let history = recorder.history();
+        assert_eq!(history.len(), 4);
+        assert_eq!(line_at(history, 0).text(), "out");
+        assert_eq!(line_at(history, 1).text(), "-----");
+        assert_eq!(line_at(history, 2).text(), "> ");
+        assert_eq!(line_at(history, 3).text(), "next");
+    }
+
+    #[test]
+    fn command_line_keeps_prompt_prefix() {
+        let mut recorder = recorder();
+        recorder.feed(b"> \r\x1b[2Ce\r\x1b[2Cecho\r\x1b[6C hi\r\n");
+        recorder.flush();
+        assert_eq!(
+            line_at(recorder.history(), 0).text(),
+            "> echo hi"
+        );
+    }
+
+    #[test]
+    fn long_line_wraps_and_joins() {
+        let mut recorder = recorder();
+        recorder.set_size(5, 10);
+        recorder.feed(b"0123456789abcdefghij\r\n");
+        recorder.flush();
+        let history = recorder.history();
+        assert_eq!(history.len(), 1);
+        assert_eq!(line_at(history, 0).text(), "0123456789abcdefghij");
+        assert_eq!(line_at(history, 0).cells_width, 20);
+    }
+
+    #[test]
+    fn erase_line_truncates_repaint_tail() {
+        let mut recorder = recorder();
+        recorder.feed(b"a long old line\r\x1b[Knew\r\n");
+        recorder.flush();
+        assert_eq!(line_at(recorder.history(), 0).text(), "new");
     }
 
     #[test]
     fn tabs_expand_to_eight_columns() {
         let mut recorder = recorder();
-        recorder.feed(b"a\tb\n");
+        feed(&mut recorder, b"a\tb\n");
         assert_eq!(line_at(recorder.history(), 0).text(), "a       b");
     }
 
     #[test]
     fn alt_screen_is_not_recorded() {
         let mut recorder = recorder();
-        recorder.feed(b"before\n\x1b[?1049hTUI\r\nline\x1b[?1049lafter\n");
+        feed(&mut recorder, b"before\n\x1b[?1049hTUI\r\nline\x1b[?1049lafter\n");
         let history = recorder.history();
         assert_eq!(history.len(), 2);
         assert_eq!(line_at(history, 0).text(), "before");
@@ -974,12 +1357,12 @@ mod tests {
     #[test]
     fn extended_color_is_parsed() {
         let mut recorder = recorder();
-        recorder.feed(b"\x1b[38;5;196mX\x1b[0m\n");
+        feed(&mut recorder, b"\x1b[38;5;196mX\x1b[0m\n");
         let line = line_at(recorder.history(), 0);
         assert_eq!(line.spans[0].style.fg, indexed_color(196));
 
         let mut recorder = self::recorder();
-        recorder.feed(b"\x1b[38;2;1;2;3mX\n");
+        feed(&mut recorder, b"\x1b[38;2;1;2;3mX\n");
         let line = line_at(recorder.history(), 0);
         assert_eq!(line.spans[0].style.fg, Color32::from_rgb(1, 2, 3));
     }
@@ -987,7 +1370,7 @@ mod tests {
     #[test]
     fn blank_lines_are_kept() {
         let mut recorder = recorder();
-        recorder.feed(b"\n\n");
+        feed(&mut recorder, b"\n\n");
         assert_eq!(recorder.history().len(), 2);
         assert!(line_at(recorder.history(), 0).text().is_empty());
     }
@@ -995,7 +1378,7 @@ mod tests {
     #[test]
     fn clear_screen_empties_history() {
         let mut recorder = recorder();
-        recorder.feed(b"one\ntwo\n\x1b[2J\x1b[Hthree\n");
+        feed(&mut recorder, b"one\ntwo\n\x1b[2J\x1b[Hthree\n");
         let history = recorder.history();
         assert_eq!(history.len(), 1);
         let seq = history.last_seq().unwrap();
@@ -1005,7 +1388,7 @@ mod tests {
     #[test]
     fn records_epoch_and_width() {
         let mut recorder = recorder();
-        recorder.feed("中文ab\n".as_bytes());
+        feed(&mut recorder, "中文ab\n".as_bytes());
         let line = line_at(recorder.history(), 0);
         assert_eq!(line.cells_width, 6);
         assert!(line.epoch_ms > 0);
@@ -1014,7 +1397,7 @@ mod tests {
     #[test]
     fn wide_chars_are_kept() {
         let mut recorder = recorder();
-        recorder.feed("中文测试\n".as_bytes());
+        feed(&mut recorder, "中文测试\n".as_bytes());
         assert_eq!(line_at(recorder.history(), 0).text(), "中文测试");
     }
 

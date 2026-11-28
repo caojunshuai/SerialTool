@@ -383,6 +383,8 @@ impl Tab {
                 ctx.request_repaint();
             }
         }
+        let replies = self.terminal.take_replies();
+        self.send(&replies);
 
         if let Some(message) = closed {
             self.session = None;
@@ -503,6 +505,7 @@ impl Tab {
     }
 
     fn refresh_search(&mut self, ctx: &egui::Context, focus: bool) {
+        self.terminal.flush_history();
         if focus {
             let near = self.terminal.view_seq().unwrap_or(0);
             self.search.refresh(self.terminal.history(), near);
@@ -973,14 +976,6 @@ impl App {
     }
 
     fn open_profile(&mut self, profile: Profile) {
-        if let Some(index) = self
-            .tabs
-            .iter()
-            .position(|tab| tab.profile.id == profile.id)
-        {
-            self.switch_tab(index);
-            return;
-        }
         let tab = Tab::new(
             self.next_id,
             profile,

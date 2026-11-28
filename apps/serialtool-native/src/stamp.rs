@@ -47,11 +47,12 @@ fn stamp_block(
 
 /// 计算实时屏每一行的时间戳。
 ///
-/// `cursor_row` 是当前行所在的屏幕行；当前行和之前的历史行都按各自占用的
-/// 屏幕行数向上排。alt screen 不在历史里，由调用方直接返回空。
+/// `cursor_row` 是当前行所在的屏幕行；`pending_above` 是光标以上还留在
+/// 屏幕窗口里的行，每行占一个屏幕行，自上而下；再往上按历史逻辑行排。
+/// alt screen 不在历史里，由调用方直接返回空。
 pub fn live_stamps(
     history: &HistoryBuffer,
-    current_width: u32,
+    pending_above: &[i64],
     current_epoch_ms: i64,
     cursor_row: i32,
     screen_rows: usize,
@@ -62,13 +63,15 @@ pub fn live_stamps(
         return out;
     }
     let mut bottom = cursor_row.min(screen_rows as i32 - 1);
-    stamp_block(
-        &mut out,
-        bottom,
-        visual_rows(current_width, columns),
-        current_epoch_ms,
-    );
-    bottom -= visual_rows(current_width, columns) as i32;
+    out[bottom as usize] = Some(current_epoch_ms);
+    bottom -= 1;
+    for epoch in pending_above.iter().rev() {
+        if bottom < 0 {
+            return out;
+        }
+        out[bottom as usize] = Some(*epoch);
+        bottom -= 1;
+    }
 
     let mut seq = history.last_seq();
     while bottom >= 0 {
@@ -104,28 +107,28 @@ mod tests {
     #[test]
     fn maps_wrapped_lines_from_cursor() {
         let history = history(&[(10, 1), (20, 2), (0, 3)]);
-        let stamps = live_stamps(&history, 5, 4, 4, 5, 10);
+        let stamps = live_stamps(&history, &[], 4, 4, 5, 10);
         assert_eq!(stamps, vec![Some(1), Some(2), Some(2), Some(3), Some(4)]);
     }
 
     #[test]
-    fn current_line_can_wrap() {
+    fn pending_rows_fill_above_cursor() {
         let history = history(&[(10, 1)]);
-        let stamps = live_stamps(&history, 12, 9, 2, 3, 10);
-        assert_eq!(stamps, vec![Some(1), Some(9), Some(9)]);
+        let stamps = live_stamps(&history, &[9], 9, 3, 4, 10);
+        assert_eq!(stamps, vec![None, Some(1), Some(9), Some(9)]);
     }
 
     #[test]
     fn short_history_leaves_top_blank() {
         let history = history(&[(3, 1)]);
-        let stamps = live_stamps(&history, 0, 2, 4, 5, 10);
+        let stamps = live_stamps(&history, &[], 2, 4, 5, 10);
         assert_eq!(stamps, vec![None, None, None, Some(1), Some(2)]);
     }
 
     #[test]
     fn empty_history_stamps_cursor_line() {
         let history = history(&[]);
-        let stamps = live_stamps(&history, 0, 7, 2, 4, 10);
+        let stamps = live_stamps(&history, &[], 7, 2, 4, 10);
         assert_eq!(stamps, vec![None, None, Some(7), None]);
     }
 
