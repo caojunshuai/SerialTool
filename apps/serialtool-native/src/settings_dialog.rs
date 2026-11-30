@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use chrono::{Local, TimeZone};
 use eframe::egui::{self, Color32, RichText, Stroke};
 use serial_core::{HighlightRule, Settings};
 
@@ -11,12 +12,13 @@ use crate::shortcut::Shortcut;
 use crate::theme;
 use crate::views::widgets::tooltip;
 
-const SECTIONS: [(Section, &str); 5] = [
+const SECTIONS: [(Section, &str); 6] = [
     (Section::Appearance, "外观"),
     (Section::Terminal, "终端"),
     (Section::Shortcuts, "快捷键"),
     (Section::Highlight, "高亮规则"),
     (Section::Recording, "日志保存"),
+    (Section::About, "关于"),
 ];
 
 const DEFAULT_SEARCH_SHORTCUT: &str = "Ctrl+F";
@@ -36,6 +38,7 @@ enum Section {
     Shortcuts,
     Highlight,
     Recording,
+    About,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -172,6 +175,9 @@ impl SettingsDialog {
                                                 settings,
                                                 &mut actions,
                                             );
+                                        }
+                                        Section::About => {
+                                            self.about(ui);
                                         }
                                     }
                                 },
@@ -760,6 +766,34 @@ impl SettingsDialog {
         {
             actions.save = true;
         }
+    }
+
+    fn about(&mut self, ui: &mut egui::Ui) {
+        section_title(ui, "关于");
+        form_row(ui, "版本", |ui| {
+            ui.label(
+                RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
+                    .monospace()
+                    .size(12.5)
+                    .color(theme::text()),
+            );
+        });
+        form_row(ui, "构建时间", |ui| {
+            ui.label(
+                RichText::new(build_time_text())
+                    .monospace()
+                    .size(12.5)
+                    .color(theme::text()),
+            );
+        });
+    }
+}
+
+fn build_time_text() -> String {
+    let seconds = env!("BUILD_TIME_UNIX").parse::<i64>().unwrap_or(0);
+    match Local.timestamp_opt(seconds, 0).single() {
+        Some(value) => value.format("%Y-%m-%d %H:%M:%S").to_string(),
+        None => "-".to_string(),
     }
 }
 
