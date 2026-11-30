@@ -7,6 +7,33 @@ use crate::views::icons::{self, Icon};
 const TAB_CHIP_HEIGHT: f32 = 30.0;
 const ICON_BUTTON: f32 = 28.0;
 
+/// 顶栏/侧栏的小提示：比默认 Body 更小、更淡，并用面板色收轻底色。
+pub(crate) fn tooltip(response: egui::Response, text: &str) -> egui::Response {
+    let mut tip = egui::Tooltip::for_enabled(&response);
+    tip.popup = tip.popup.frame(
+        egui::Frame::new()
+            .fill(theme::panel())
+            .stroke(Stroke::new(1.0_f32, theme::line_soft()))
+            .corner_radius(6.0)
+            .inner_margin(egui::Margin::symmetric(8, 4))
+            .shadow(egui::epaint::Shadow {
+                offset: [0, 2],
+                blur: 6,
+                spread: 0,
+                color: Color32::from_black_alpha(35),
+            }),
+    );
+    tip.show(|ui| {
+        ui.label(
+            RichText::new(text)
+                .size(11.0)
+                .monospace()
+                .color(theme::text_dim()),
+        );
+    });
+    response
+}
+
 pub(crate) fn tab_item(ui: &mut egui::Ui, tab: &Tab, active: bool) -> (bool, bool) {
     let title = tab.title();
     let font = FontId::new(12.5, FontFamily::Proportional);
@@ -162,7 +189,7 @@ pub(crate) fn icon_button(
             theme::amber(),
         );
     }
-    let response = response.on_hover_text(hint);
+    let response = tooltip(response, hint);
     enabled && response.clicked()
 }
 
@@ -212,7 +239,7 @@ pub(crate) fn connect_button(ui: &mut egui::Ui, connected: bool, enabled: bool) 
         color,
     );
     let hint = if connected { "断开连接" } else { "连接" };
-    let response = response.on_hover_text(hint);
+    let response = tooltip(response, hint);
     enabled && response.clicked()
 }
 
@@ -229,7 +256,7 @@ pub(crate) fn section_header(ui: &mut egui::Ui, title: &str, count: usize) -> bo
     let mut add = false;
     let width = ui.available_width();
     ui.allocate_ui_with_layout(
-        egui::vec2(width, 38.0),
+        egui::vec2(width, 34.0),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
             ui.add_space(14.0);
@@ -249,16 +276,13 @@ pub(crate) fn section_header(ui: &mut egui::Ui, title: &str, count: usize) -> bo
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(10.0);
                 let text = RichText::new("+").size(16.0).color(theme::text_faint());
-                if ui
-                    .add(
-                        egui::Button::new(text)
-                            .fill(Color32::TRANSPARENT)
-                            .stroke(Stroke::NONE)
-                            .min_size(egui::vec2(26.0, 26.0)),
-                    )
-                    .on_hover_text("新增")
-                    .clicked()
-                {
+                let button = ui.add(
+                    egui::Button::new(text)
+                        .fill(Color32::TRANSPARENT)
+                        .stroke(Stroke::NONE)
+                        .min_size(egui::vec2(26.0, 26.0)),
+                );
+                if tooltip(button, "新增").clicked() {
                     add = true;
                 }
             });
@@ -303,7 +327,7 @@ pub(crate) fn search_button(
         FontId::new(12.0, FontFamily::Proportional),
         color,
     );
-    response.on_hover_text(hint)
+    tooltip(response, hint)
 }
 
 pub(crate) fn top_line(ui: &egui::Ui) {

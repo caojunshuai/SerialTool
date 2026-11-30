@@ -26,8 +26,8 @@ use eframe::egui;
 use crate::app::App;
 
 const MAX_FEED_BYTES: usize = 256 * 1024;
-const TAB_HEIGHT: f32 = 40.0;
-const ACTIONS_HEIGHT: f32 = 32.0;
+const TAB_HEIGHT: f32 = 34.0;
+const ACTIONS_HEIGHT: f32 = 30.0;
 const SENDBAR_HEIGHT: f32 = 46.0;
 const STATUS_HEIGHT: f32 = 22.0;
 

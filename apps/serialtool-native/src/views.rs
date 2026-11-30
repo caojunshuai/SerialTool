@@ -292,8 +292,7 @@ impl App {
         let mut macro_send = None;
         let mut macro_loop = None;
 
-        // 侧栏顶到窗口最上面：让“连接配置”与标签行垂直居中对齐。
-        ui.add_space(2.0);
+        // 侧栏顶到窗口最上面：分组头和标签行同为 34px，中心自然对齐。
         let profile_max = (ui.available_height() * 0.6).max(140.0);
         if section_header(ui, "连接配置", self.profiles.len()) {
             create = true;

@@ -9,6 +9,7 @@ use crate::dialogs::form_row;
 use crate::highlight;
 use crate::shortcut::Shortcut;
 use crate::theme;
+use crate::views::widgets::tooltip;
 
 const SECTIONS: [(Section, &str); 5] = [
     (Section::Appearance, "外观"),
@@ -605,19 +606,13 @@ impl SettingsDialog {
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
-                        if ui
-                            .checkbox(&mut rule.enabled, "")
-                            .on_hover_text("启用")
-                            .changed()
-                        {
+                        let enabled = ui.checkbox(&mut rule.enabled, "");
+                        if tooltip(enabled, "启用").changed() {
                             changed = true;
                         }
                         let mut color = color_from_hex(&rule.color);
-                        if ui
-                            .color_edit_button_srgba(&mut color)
-                            .on_hover_text("颜色")
-                            .changed()
-                        {
+                        let color_button = ui.color_edit_button_srgba(&mut color);
+                        if tooltip(color_button, "颜色").changed() {
                             rule.color = color_to_hex(color);
                             changed = true;
                         }
@@ -709,14 +704,11 @@ impl SettingsDialog {
                 };
                 actions.save = true;
             }
-            if ui
-                .add_sized(
-                    [72.0, 30.0],
-                    egui::Button::new(RichText::new("浏览…").size(12.5)),
-                )
-                .on_hover_text("选择保存目录")
-                .clicked()
-            {
+            let browse = ui.add_sized(
+                [72.0, 30.0],
+                egui::Button::new(RichText::new("浏览…").size(12.5)),
+            );
+            if tooltip(browse, "选择保存目录").clicked() {
                 let mut picker = rfd::FileDialog::new();
                 let current = std::path::PathBuf::from(dir.trim());
                 if current.is_dir() {

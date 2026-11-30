@@ -3,6 +3,7 @@ use serial_core::{Macro, Profile};
 
 use crate::labels::{kind_badge, profile_subtitle};
 use crate::theme;
+use crate::views::widgets::tooltip;
 
 const CARD_ICON: f32 = 18.0;
 /// 悬停操作区宽度：编辑 + 1px 间隙 + 删除
@@ -106,7 +107,7 @@ fn card_icon_button(
             );
         }
     }
-    response.on_hover_text(hint).clicked()
+    tooltip(response, hint).clicked()
 }
 
 pub(crate) fn profile_card(
@@ -301,34 +302,29 @@ pub(crate) fn macro_card(
                                 egui::Sense::hover(),
                             );
                             slot = rect;
-                            if item.loop_ms.is_some()
-                                && ui
-                                    .add(
-                                        egui::Button::new(
-                                            RichText::new(if looping {
-                                                "停止"
-                                            } else {
-                                                "循环"
-                                            })
+                            if item.loop_ms.is_some() {
+                                let button = ui.add(
+                                    egui::Button::new(
+                                        RichText::new(if looping { "停止" } else { "循环" })
                                             .size(11.5)
                                             .color(if looping {
                                                 theme::sky()
                                             } else {
                                                 theme::text_faint()
                                             }),
-                                        )
-                                        .small()
-                                        .fill(Color32::TRANSPARENT)
-                                        .stroke(Stroke::NONE),
                                     )
-                                    .on_hover_text(if looping {
-                                        "停止循环"
-                                    } else {
-                                        "循环发送"
-                                    })
-                                    .clicked()
-                            {
-                                toggle_loop = true;
+                                    .small()
+                                    .fill(Color32::TRANSPARENT)
+                                    .stroke(Stroke::NONE),
+                                );
+                                if tooltip(
+                                    button,
+                                    if looping { "停止循环" } else { "循环发送" },
+                                )
+                                .clicked()
+                                {
+                                    toggle_loop = true;
+                                }
                             }
                         },
                     );
