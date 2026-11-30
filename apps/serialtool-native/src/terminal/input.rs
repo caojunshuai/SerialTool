@@ -1,11 +1,8 @@
 use std::time::Instant;
 
-use alacritty_terminal::grid::Row;
 use alacritty_terminal::index::{Column, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
-use alacritty_terminal::term::cell::Cell;
 use alacritty_terminal::term::{viewport_to_point, TermMode};
-use alacritty_terminal::vte::ansi::{Color, NamedColor};
 use eframe::egui::{
     self, Event, ImeEvent, Key, Modifiers, PointerButton, Pos2, Rect,
 };
@@ -145,17 +142,6 @@ pub(super) fn cell_in(
     let column = (((x - content.left()) / cell_width).floor() as usize).min(columns - 1);
     let row = (((y - content.top()) / row_height).floor() as usize).min(lines - 1);
     (column, row)
-}
-
-/// 整行都是默认样式空格时视为空行，不显示时间戳。
-pub(super) fn row_has_content(cells: &Row<Cell>, columns: usize) -> bool {
-    for column in 0..columns {
-        let cell = &cells[Column(column)];
-        if cell.c != ' ' || cell.bg != Color::Named(NamedColor::Background) {
-            return true;
-        }
-    }
-    false
 }
 
 pub(super) fn clipboard_text() -> Option<String> {

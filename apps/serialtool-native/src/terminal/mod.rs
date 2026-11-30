@@ -989,6 +989,57 @@ mod tests {
         view.feed(&ctx, b"\x1b[?1049l");
         assert!(view.alt_stamps.is_empty());
     }
+
+    #[test]
+    fn alt_screen_stamps_every_row() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let mut view = TerminalView::new(13.0, 100);
+        let input = || egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(
+                Pos2::ZERO,
+                egui::vec2(500.0, 400.0),
+            )),
+            ..Default::default()
+        };
+        let view_args = || View {
+            capture_keys: false,
+            blocked: Rect::NOTHING,
+            matches: &[],
+            current_match: None,
+            search_query: "",
+            case_sensitive: false,
+            use_regex: false,
+            timestamps: true,
+            alt_screen: true,
+            right_click: RightClick::Menu,
+            clear_shortcut: "",
+            log_dir: None,
+            highlighter: None,
+        };
+        let _ = ctx.run(input(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                view.show(ui, &view_args());
+            });
+        });
+        let lines = view.size.lines;
+        view.feed(&ctx, b"\x1b[?1049hfirst\r\nsecond");
+        let output = ctx.run(input(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                view.show(ui, &view_args());
+            });
+        });
+        let stamps = output
+            .shapes
+            .iter()
+            .filter(|clipped| {
+                matches!(&clipped.shape, egui::Shape::Text(text)
+                    if text.galley.text().len() == 10
+                        && text.galley.text().starts_with('['))
+            })
+            .count();
+        assert_eq!(stamps, lines, "备用屏幕每行都应有时间戳");
+    }
 }
 
 

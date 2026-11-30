@@ -28,6 +28,17 @@ fn visual_rows(cells_width: u32, columns: usize) -> usize {
     ((cells_width as usize).div_ceil(columns)).max(1)
 }
 
+/// 每行取本行或它上方最近一次的时间戳，空行沿用上一行。
+pub fn fill_down(stamps: &[Option<i64>]) -> impl Iterator<Item = Option<i64>> + '_ {
+    let mut last = None;
+    stamps.iter().map(move |epoch| {
+        if epoch.is_some() {
+            last = *epoch;
+        }
+        last
+    })
+}
+
 fn stamp_block(
     out: &mut [Option<i64>],
     bottom: i32,
@@ -129,6 +140,18 @@ mod tests {
         let history = history(&[]);
         let stamps = live_stamps(&history, &[], 7, 2, 4, 10);
         assert_eq!(stamps, vec![None, None, Some(7), None]);
+    }
+
+    #[test]
+    fn blank_rows_inherit_previous_stamp() {
+        let stamps: Vec<_> = fill_down(&[Some(1), None, None, Some(2), None]).collect();
+        assert_eq!(stamps, vec![Some(1), Some(1), Some(1), Some(2), Some(2)]);
+    }
+
+    #[test]
+    fn leading_blank_rows_stay_blank() {
+        let stamps: Vec<_> = fill_down(&[None, Some(3), None]).collect();
+        assert_eq!(stamps, vec![None, Some(3), Some(3)]);
     }
 
     #[test]

@@ -21,7 +21,6 @@ use crate::selection::HistorySelection;
 use crate::stamp;
 use crate::theme;
 
-use super::input::row_has_content;
 use super::{QueryListener, TermSize, TerminalView, HISTORY_GALLEY_CACHE};
 
 
@@ -877,20 +876,14 @@ impl TerminalView {
         }
 
         if self.term.mode().contains(TermMode::ALT_SCREEN) {
-            let grid = self.term.grid();
-            let offset = grid.display_offset() as i32;
-            for (row, epoch) in self.alt_stamps.iter().enumerate() {
-                let Some(epoch) = epoch else {
-                    continue;
-                };
+            for (row, epoch) in stamp::fill_down(&self.alt_stamps).enumerate() {
                 if row >= self.size.lines {
                     break;
                 }
-                let cells = &grid[Line(row as i32 - offset)];
-                if !row_has_content(cells, self.size.columns) {
+                let Some(epoch) = epoch else {
                     continue;
-                }
-                let text = stamp::text(*epoch);
+                };
+                let text = stamp::text(epoch);
                 if text.is_empty() {
                     continue;
                 }

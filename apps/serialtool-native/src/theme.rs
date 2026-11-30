@@ -35,6 +35,8 @@ static TERMINAL_FONT: Mutex<String> = Mutex::new(String::new());
 static FONT_DB: OnceLock<Database> = OnceLock::new();
 
 const MAPLE_REGULAR: &[u8] = include_bytes!("../assets/fonts/MapleMonoNormal-NF-CN-Regular.ttf");
+const SYMBOL_FONT: &str = "term_symbol";
+const SYMBOL_FAMILY: &str = "Segoe UI Symbol";
 
 /// 终端字体：空字符串 = 内置字体，其他为系统字体族名。
 pub fn set_terminal_font(value: &str) {
@@ -415,6 +417,7 @@ pub fn install_fonts(ctx: &egui::Context) {
     } else {
         install_system_terminal(&mut fonts, &family);
     }
+    install_symbol_fallback(&mut fonts);
 
     ctx.set_fonts(fonts);
 }
@@ -450,6 +453,24 @@ fn install_system_terminal(fonts: &mut FontDefinitions, family: &str) {
         FontFamily::Name("term".into()),
         vec!["term_custom".to_owned(), "maple_regular".to_owned()],
     );
+}
+
+/// 终端字体缺字时回落到系统符号字体，覆盖 ⏵ ⏸ ⏺ ✻ ✳ 等 Maple 没有的符号。
+fn install_symbol_fallback(fonts: &mut FontDefinitions) {
+    let Some(face) = pick_system_face(font_db(), SYMBOL_FAMILY) else {
+        return;
+    };
+    let Some((bytes, index)) = face_bytes(face) else {
+        return;
+    };
+    let mut data = FontData::from_owned(bytes);
+    data.index = index;
+    fonts
+        .font_data
+        .insert(SYMBOL_FONT.to_owned(), Arc::new(data));
+    if let Some(chain) = fonts.families.get_mut(&FontFamily::Name("term".into())) {
+        chain.push(SYMBOL_FONT.to_owned());
+    }
 }
 
 fn font_db() -> &'static Database {
@@ -518,6 +539,26 @@ mod tests {
                 .any(|name| name.eq_ignore_ascii_case("Consolas")),
             "未找到 Consolas"
         );
+    }
+
+    #[test]
+    fn terminal_font_covers_status_symbols() {
+        let ctx = egui::Context::default();
+        install_fonts(&ctx);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 600.0),
+            )),
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |_| {});
+        let font = FontId::new(15.0, FontFamily::Name("term".into()));
+        ctx.fonts(|fonts| {
+            for symbol in ['⏵', '⏸', '⏺', '✻', '✳', '✢'] {
+                assert!(fonts.has_glyph(&font, symbol), "终端字体缺符号 {symbol:?}");
+            }
+        });
     }
 
     #[test]
