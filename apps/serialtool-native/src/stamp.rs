@@ -7,15 +7,14 @@ use chrono::{Local, TimeZone, Timelike};
 
 use crate::history::HistoryBuffer;
 
-/// `[HH:MM:SS.mmm]`
+/// `[HH:MM:SS]`
 pub fn text(epoch_ms: i64) -> String {
     match Local.timestamp_millis_opt(epoch_ms).single() {
         Some(value) => format!(
-            "[{:02}:{:02}:{:02}.{:03}]",
+            "[{:02}:{:02}:{:02}]",
             value.hour(),
             value.minute(),
-            value.second(),
-            value.timestamp_subsec_millis()
+            value.second()
         ),
         None => String::new(),
     }
@@ -135,11 +134,10 @@ mod tests {
     #[test]
     fn formats_local_time() {
         let text = self::text(0);
-        assert_eq!(text.len(), 14);
+        assert_eq!(text.len(), 10);
         assert!(text.starts_with('['));
         assert!(text.ends_with(']'));
         assert_eq!(&text[3..4], ":");
         assert_eq!(&text[6..7], ":");
-        assert_eq!(&text[9..10], ".");
     }
 }

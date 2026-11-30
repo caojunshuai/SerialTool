@@ -155,7 +155,7 @@ impl Renderer {
             .fonts(|fonts| {
                 fonts
                     .layout_no_wrap(
-                        "[00:00:00.000]".to_owned(),
+                        "[00:00:00]".to_owned(),
                         stamp_font.clone(),
                         Color32::PLACEHOLDER,
                     )
