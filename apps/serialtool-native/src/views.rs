@@ -110,17 +110,25 @@ impl App {
             |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
-                    // 左：终端视图操作
+                    // 左：连接 │ 侧栏 / 时间戳 / 高亮 / 日志 / 清屏
+                    if connect_button(ui, connected, has_tab) {
+                        toggle_connect = true;
+                    }
+                    vsep(ui);
                     if icon_button(
                         ui,
-                        Icon::Search,
-                        search_open,
+                        Icon::Sidebar,
+                        sidebar_visible,
                         false,
                         false,
-                        has_tab,
-                        "搜索终端内容（Ctrl+F）",
+                        true,
+                        if sidebar_visible {
+                            "隐藏侧栏"
+                        } else {
+                            "显示侧栏"
+                        },
                     ) {
-                        search_clicked = true;
+                        toggle_sidebar = true;
                     }
                     if icon_button(
                         ui,
@@ -133,7 +141,15 @@ impl App {
                     ) {
                         toggle_timestamps = true;
                     }
-                    if icon_button(ui, Icon::Highlight, enhance, false, false, true, "日志高亮") {
+                    if icon_button(
+                        ui,
+                        Icon::Highlight,
+                        enhance,
+                        false,
+                        false,
+                        has_tab && connected,
+                        "日志高亮",
+                    ) {
                         toggle_enhance = true;
                     }
                     if icon_button(
@@ -144,7 +160,7 @@ impl App {
                         recording,
                         has_tab && connected,
                         if recording {
-                            "停止保存日志"
+                            "停止保存"
                         } else {
                             "保存日志"
                         },
@@ -162,11 +178,12 @@ impl App {
                     ) {
                         clear = true;
                     }
-                    // 右：侧栏 / 设置 │ 输入条 / 连接
+                    // 右：搜索 / 输入条 │ 设置
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if connect_button(ui, connected, has_tab) {
-                            toggle_connect = true;
+                        if icon_button(ui, Icon::Settings, false, false, false, true, "设置") {
+                            open_settings = true;
                         }
+                        vsep(ui);
                         if icon_button(
                             ui,
                             Icon::Compose,
@@ -174,28 +191,20 @@ impl App {
                             false,
                             false,
                             has_tab,
-                            "输入条（Alt+S）",
+                            "发送栏（Alt+S）",
                         ) {
                             toggle_composer = true;
                         }
-                        vsep(ui);
-                        if icon_button(ui, Icon::Settings, false, false, false, true, "设置") {
-                            open_settings = true;
-                        }
                         if icon_button(
                             ui,
-                            Icon::Sidebar,
-                            sidebar_visible,
+                            Icon::Search,
+                            search_open,
                             false,
                             false,
-                            true,
-                            if sidebar_visible {
-                                "隐藏侧栏"
-                            } else {
-                                "显示侧栏"
-                            },
+                            has_tab,
+                            "搜索终端内容（Ctrl+F）",
                         ) {
-                            toggle_sidebar = true;
+                            search_clicked = true;
                         }
                     });
                 });

@@ -154,7 +154,10 @@ pub(crate) fn icon_button(
 ) -> bool {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(ICON_BUTTON), egui::Sense::click());
     let hovered = response.hovered() && enabled;
-    let fill = if active {
+    // 禁用时不保留激活底色，整颗按钮都按灰色处理。
+    let fill = if !enabled {
+        Color32::TRANSPARENT
+    } else if active {
         if amber {
             theme::amber_tint()
         } else {

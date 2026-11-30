@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SerialTool · 图标方案确认 v2</title>
+<style>
+  :root{
+    --app:#282c34; --panel:#21252b; --elevated:#2c313a;
+    --line:rgba(255,255,255,.10); --line-soft:rgba(255,255,255,.06);
+    --text:#dcdfe4; --dim:#abb2bf; --faint:#8b94a5;
+    --accent:#98c379; --sky:#61afef; --hover:rgba(255,255,255,.06);
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; background:var(--app); color:var(--dim);
+    font:13px/1.65 "Microsoft YaHei UI","Segoe UI",system-ui,sans-serif;
+    padding:30px 34px 64px;
+  }
+  h1{font-size:18px;color:var(--text);font-weight:600;margin:0 0 6px;letter-spacing:.2px}
+  h1 .tag{
+    font:600 10.5px "Cascadia Mono",Consolas,monospace;color:var(--accent);
+    border:1px solid rgba(152,195,121,.4);border-radius:4px;
+    padding:1px 6px;vertical-align:2px;margin-left:6px;
+  }
+  .sub{color:var(--faint);font-size:12px;margin:0 0 8px;line-height:1.7}
+  .sub b{color:var(--dim);font-weight:600}
+  h2{
+    font-size:14px;color:var(--text);font-weight:600;
+    margin:36px 0 2px;display:flex;align-items:center;gap:10px;
+  }
+  h2 .no{
+    font:600 11px "Cascadia Mono",Consolas,monospace;color:var(--accent);
+    background:rgba(152,195,121,.08);border:1px solid rgba(152,195,121,.28);
+    border-radius:4px;padding:1px 7px;
+  }
+  h2 .note{font-size:11.5px;color:var(--faint);font-weight:400}
+  .sec{margin-top:12px;display:flex;flex-wrap:wrap;gap:14px;align-items:stretch}
+  .card{
+    width:212px;background:var(--panel);border:1px solid var(--line-soft);
+    border-radius:10px;padding:14px 14px 12px;text-align:center;
+  }
+  .card .big{
+    height:108px;display:flex;align-items:center;justify-content:center;
+    color:var(--faint);
+  }
+  .card .big svg{transition:color .12s}
+  .card:hover .big{color:var(--text)}
+  .card .name{
+    font:600 12px "Cascadia Mono",Consolas,monospace;color:var(--text);
+    margin-top:4px;
+  }
+  .card .desc{
+    font-size:11.5px;color:var(--faint);line-height:1.55;
+    margin-top:3px;min-height:36px;
+  }
+  .card .row{
+    display:flex;align-items:center;justify-content:center;gap:12px;
+    margin-top:9px;padding-top:10px;border-top:1px solid var(--line-soft);
+  }
+  .card .row .cap{
+    font:10.5px "Cascadia Mono",Consolas,monospace;color:var(--faint);
+  }
+  .btn{
+    width:28px;height:28px;border-radius:6px;
+    display:flex;align-items:center;justify-content:center;color:var(--faint);
+  }
+  .btn.hov{background:rgba(255,255,255,.07);color:var(--text)}
+  .btn.act{background:rgba(152,195,121,.10);color:var(--accent)}
+  .pixWrap{display:flex;flex-direction:column;align-items:center;gap:3px}
+  .pixWrap .cap{font:9.5px "Cascadia Mono",Consolas,monospace;color:var(--faint)}
+  canvas.pix{width:32px;height:32px;image-rendering:pixelated;border-radius:3px}
+  .card.cur{background:var(--elevated);border-color:var(--line)}
+  .card.cur .name{color:var(--faint)}
+  .card.cur .big{color:var(--muted)}
+  .card.chosen{border-color:rgba(152,195,121,.45)}
+  .pickTag{
+    margin-left:6px;font:600 9.5px "Cascadia Mono",Consolas,monospace;color:var(--accent);
+    border:1px solid rgba(152,195,121,.4);border-radius:3px;padding:0 4px;vertical-align:1px;
+  }
+  .arrow{display:flex;align-items:center;color:var(--faint);font-size:18px;padding:0 2px}
+
+  /* 组合预览 */
+  .bar{
+    margin-top:12px;background:var(--app);border:1px solid var(--line-soft);
+    border-radius:10px;padding:10px 12px;
+  }
+  .bar .label{
+    font:10.5px "Cascadia Mono",Consolas,monospace;color:var(--faint);
+    margin:0 0 7px 2px;letter-spacing:.3px;
+  }
+  .bar .label.chosen{color:var(--accent)}
+  .toolbar{
+    height:30px;display:flex;align-items:center;gap:2px;
+  }
+  .toolbar .grow{flex:1}
+  .toolbar .sep{width:11px;height:16px;display:flex;align-items:center;justify-content:center}
+  .toolbar .sep::before{content:"";width:1px;height:16px;background:rgba(255,255,255,.12)}
+  .opt{display:flex;align-items:center;gap:7px;color:var(--faint);font-size:11.5px}
+  .opt .btn{width:28px;height:28px}
+  .bigOpt{display:flex;flex-direction:column;align-items:center;gap:4px;color:var(--faint);font-size:11px}
+  .bigOpt .glyph{height:60px;display:flex;align-items:center;justify-content:center}
+  .bigOpt:hover .glyph{color:var(--text)}
+  .pill{
+    height:28px;padding:0 10px 0 8px;border-radius:7px;display:flex;align-items:center;gap:5px;
+    color:var(--accent);background:rgba(152,195,121,.10);
+    border:1px solid rgba(152,195,121,.3);
+    font-size:12px;
+  }
+  .lightRow{
+    margin-top:10px;background:#eef1f4;border-radius:7px;padding:0 8px;
+    display:flex;align-items:center;color:#6b7280;
+  }
+  .lightRow .pill{color:#2f7d42;background:rgba(47,125,66,.08);border-color:rgba(47,125,66,.25)}
+  .lightRow .sep::before{background:rgba(15,23,42,.14)}
+  .foot{margin-top:26px;font-size:12px;color:var(--faint)}
+  .foot code{
+    font:11px "Cascadia Mono",Consolas,monospace;color:var(--dim);
+    background:rgba(255,255,255,.05);border-radius:4px;padding:1px 5px;
+  }
+  kbd{
+    font:11px "Cascadia Mono",Consolas,monospace;color:var(--text);
+    background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12);
+    border-radius:4px;padding:0 5px;
+  }
+</style>
+</head>
+<body>
+<h1>图标与顶栏确认<span class="tag">v2</span></h1>
+<p class="sub">三枚图标已定稿：<b>清屏 → 扫帚 A1</b>、<b>保存日志 → 折角纸 + 铅笔 B1</b>、<b>设置 → 六齿齿轮 C2</b>。<br>
+下面追加顶栏图标的重排方案：连接按钮放最左边，高亮按钮换图标或删除，其余重新分组。</p>
+
+<div id="app"></div>
+
+<p class="foot">注：大图按 6× 放大便于看形状，实际渲染只有 16px；卡片底部是 28px 按钮里的真实大小（左：普通，中：悬停）。组合预览已按确认结果 <code>A1 + B1 + C2</code> 合成，排布方案在 05。</p>
+
+<script>
+const S = (inner, size = 16) =>
+  `<svg viewBox="0 0 16 16" width="${size}" height="${size}" fill="none" ` +
+  `stroke="currentColor" stroke-width="1.5" stroke-linecap="butt" stroke-linejoin="miter">${inner}</svg>`;
+
+/* ---------- 现有图标（改前对照） ---------- */
+const settingsTicks = Array.from({ length: 8 }, (_, i) => {
+  const a = i * Math.PI / 4;
+  const x1 = 8 + 4.2 * Math.cos(a), y1 = 8 + 4.2 * Math.sin(a);
+  const x2 = 8 + 5.9 * Math.cos(a), y2 = 8 + 5.9 * Math.sin(a);
+  return `<path d="M${x1.toFixed(2)} ${y1.toFixed(2)} ${x2.toFixed(2)} ${y2.toFixed(2)}"/>`;
+}).join('');
+
+const ICON = {
+  search: `<circle cx="7.2" cy="7.2" r="4.3"/><path d="M10.4 10.4 13.4 13.4"/>`,
+  clock: `<circle cx="8" cy="8" r="5.3"/><path d="M8 4.8V8l2.2 1.5"/>`,
+  highlight: `<path d="M9.2 2.7 13.3 6.8 6.9 13.2H2.9V9.3Z"/><path d="M7.6 4.3l4.1 4.1"/>`,
+  compose: `<rect x="2.2" y="3.8" width="11.6" height="8.4" rx="2"/><path d="M4.8 6.2 6.4 8 4.8 9.8M7.8 9.8h3.4"/>`,
+  sidebar: `<rect x="2.2" y="3" width="11.6" height="10" rx="2"/><path d="M6.3 3v10"/>`,
+  power: `<path d="M8 2v5.2"/><path d="M12.15 5.45a4.95 4.95 0 1 1-8.3 0"/>`,
+  clearOld: `<path d="M3.1 4.3h9.8M6.1 2.8h3.8M4.6 4.3l.7 8.9h5.4l.7-8.9M6.8 6.5l.2 4.4M9.2 6.5l-.2 4.4"/>`,
+  recordOld: `<circle cx="8" cy="8" r="5.2"/><circle cx="8" cy="8" r="2" fill="currentColor" stroke="none"/>`,
+  settingsOld: `<circle cx="8" cy="8" r="2.2"/>${settingsTicks}`,
+};
+
+/* ---------- 01 清屏：扫帚 ---------- */
+const broomA1 = `
+  <path d="M14.6 1.4 9.8 6.2"/>
+  <path d="M8.10 4.50 11.50 7.90 9.02 13.20 2.80 6.98Z"/>
+  <path d="M8.53 4.93 4.64 8.82M9.16 6.84 5.91 10.09M11.07 7.47 7.18 11.36"/>`;
+
+const broomA2 = `
+  <path d="M13.9 2.1 9.4 6.6"/>
+  <path d="M8.34 5.54 10.46 7.66"/>
+  <path d="M8.34 5.54 3.6 10.7M9.4 6.6 5.8 12.9M10.46 7.66 8.4 13.4"/>`;
+
+/* ---------- 02 保存日志：笔在纸上 ---------- */
+const penB1 = `
+  <path d="M3.2 2H7L10.4 5.4V12.4Q10.4 14 8.8 14H3.2Q1.6 14 1.6 12.4V3.6Q1.6 2 3.2 2Z"/>
+  <path d="M7 2V5.4H10.4"/>
+  <path d="M3.4 8.2H7.4M3.4 10.6H7.2"/>
+  <path d="M7.8 11.6 10.06 11.04 13.45 7.65 11.75 5.95 8.36 9.34Z"/>`;
+
+const penB2 = `
+  <rect x="1.8" y="2.6" width="7.0" height="11.0" rx="1.5"/>
+  <path d="M3.4 6.2H6.8M3.4 8.8H6.4M3.4 11.2H5.8"/>
+  <path d="M7.1 9 9.36 8.44 12.75 5.05 11.05 3.35 7.66 6.74Z"/>`;
+
+/* ---------- 03 设置：齿轮 ---------- */
+function gearSvg({ teeth, ro, ri, f1, f2, hole }) {
+  const step = Math.PI * 2 / teeth;
+  const pts = [];
+  for (let i = 0; i < teeth; i++) {
+    const a = i * step;
+    const add = (r, ang) => pts.push([8 + r * Math.cos(ang), 8 + r * Math.sin(ang)]);
+    add(ri, a - f1 * step);
+    add(ro, a - f2 * step);
+    add(ro, a + f2 * step);
+    add(ri, a + f1 * step);
+    add(ri, a + 0.5 * step);
+  }
+  const d = "M" + pts.map(p => `${p[0].toFixed(2)} ${p[1].toFixed(2)}`).join(" L ") + " Z";
+  return `<path d="${d}"/><circle cx="8" cy="8" r="${hole}"/>`;
+}
+
+function waveGearSvg({ lobes = 8, base = 5.55, amp = 1.0, hole = 2.0 }) {
+  const pts = [];
+  for (let i = 0; i < 96; i++) {
+    const t = i / 96 * Math.PI * 2;
+    const r = base + amp * Math.cos(lobes * t);
+    pts.push([8 + r * Math.cos(t), 8 + r * Math.sin(t)]);
+  }
+  const d = "M" + pts.map(p => `${p[0].toFixed(2)} ${p[1].toFixed(2)}`).join(" L ") + " Z";
+  return `<path d="${d}"/><circle cx="8" cy="8" r="${hole}"/>`;
+}
+
+const gearC1 = gearSvg({ teeth: 8, ro: 6.8, ri: 4.9, f1: 0.30, f2: 0.17, hole: 1.6 });
+const gearC2 = gearSvg({ teeth: 6, ro: 5.8, ri: 4.1, f1: 0.30, f2: 0.19, hole: 1.5 });
+const gearC3 = waveGearSvg({});
+
+/* ---------- 高亮按钮备选图标 ---------- */
+// H1 荧光笔：斜置笔身 + 左下扫尾（已实现，但 16px 下不太清楚）
+const hlPen = `
+  <path d="M8.0 1.4 14.5 7.9 12.4 10.0 5.9 3.5Z"/>
+  <path d="M6.0 7.6 2.2 11.4V13.4H8.0L10.0 11.4"/>`;
+
+// H1b 斜置荧光笔 + 直高亮线：笔尖压在线的右端
+const hlPen2 = `
+  <path d="M7.4 1.8 13.4 7.8 11.2 10.0 5.2 4.0Z"/>
+  <rect x="2.9" y="12.4" width="10.2" height="1.6" rx="0.8" fill="currentColor" stroke="none"/>`;
+
+// H1c 文本高亮：高亮块 + 块内一行字 + 下方一行字
+const hlLine = `
+  <rect x="2.8" y="4.0" width="10.4" height="4.2" rx="1.0" fill="currentColor" fill-opacity="0.25" stroke="none"/>
+  <path d="M4.4 6.1H11.6"/>
+  <path d="M4.4 11.0H9.2"/>`;
+
+// H2 星芒：大四角星 + 小十字星
+const hlSpark = `
+  <path d="M6.6 2.6 7.55 6.05 11 7 7.55 7.95 6.6 11.4 5.65 7.95 2.2 7 5.65 6.05Z"/>
+  <path d="M12.4 9.6V13.4M10.5 11.5H14.3"/>`;
+
+/* ---------- 卡片 ---------- */
+const pixQueue = [];
+function candCard(key, desc, inner, chosen = false) {
+  pixQueue.push({ key, inner });
+  return `<div class="card${chosen ? ' chosen' : ''}" data-key="${key}">
+    <div class="big">${S(inner, 96)}</div>
+    <div class="name">${key}${chosen ? '<span class="pickTag">已选</span>' : ''}</div>
+    <div class="desc">${desc}</div>
+    <div class="row">
+      <span class="cap">16px</span>
+      <div class="btn">${S(inner, 16)}</div>
+      <div class="btn hov">${S(inner, 16)}</div>
+    </div>
+  </div>`;
+}
+
+function curCard(label, inner) {
+  return `<div class="card cur">
+    <div class="big">${S(inner, 96)}</div>
+    <div class="name">当前</div>
+    <div class="desc">${label}</div>
+    <div class="row">
+      <span class="cap">16px</span>
+      <div class="btn">${S(inner, 16)}</div>
+      <div class="btn hov">${S(inner, 16)}</div>
+    </div>
+  </div>`;
+}
+
+const section = (no, title, note, cards) => `
+  <h2><span class="no">${no}</span>${title}<span class="note">${note}</span></h2>
+  <div class="sec">${cards}</div>`;
+
+document.getElementById('app').innerHTML =
+  section('01', '清屏 · 扫帚', '清扫终端缓冲', [
+    curCard('垃圾桶（改前）', ICON.clearOld),
+    candCard('A1', '斜柄 + 闭合梯形扫头 + 三列刷毛，整体放大一档', broomA1, true),
+    candCard('A2', '斜柄 + 领口 + 三根外张刷毛，笔画更少、更轻', broomA2),
+  ].join('')) +
+  section('02', '保存日志 · 笔在纸上', '日志写入文件', [
+    curCard('圆点录制（改前）', ICON.recordOld),
+    candCard('B1', '折角纸张 + 铅笔尖落在纸右下角', penB1, true),
+    candCard('B2', '无折角纸 + 铅笔斜插在纸右侧', penB2),
+  ].join('')) +
+  section('03', '设置 · 齿轮', '打开设置面板', [
+    curCard('圆 + 放射短线（改前）', ICON.settingsOld),
+    candCard('C1', '八齿 + 中心孔，最标准的齿轮', gearC1),
+    candCard('C2', '六齿齿轮，外径收小到与其他图标一致', gearC2, true),
+    candCard('C3', '齿形圆滑的波瓣齿轮，接近 Lucide 风格', gearC3),
+  ].join(''));
+
+/* ---------- 组合预览 ---------- */
+const barIcon = (inner, cls = '') => `<div class="btn ${cls}">${S(inner, 16)}</div>`;
+const toolbar = (set) => `
+  ${barIcon(set.search)}${barIcon(set.clock)}${barIcon(set.highlight)}
+  ${barIcon(set.record)}${barIcon(set.clear)}
+  <div class="grow"></div>
+  <div class="pill">${S(ICON.power, 14)}连接</div>
+  ${barIcon(ICON.compose)}
+  <div class="sep"></div>
+  ${barIcon(set.settings)}${barIcon(ICON.sidebar)}`;
+
+const before = { search: ICON.search, clock: ICON.clock, highlight: ICON.highlight, record: ICON.recordOld, clear: ICON.clearOld, settings: ICON.settingsOld };
+const after  = { search: ICON.search, clock: ICON.clock, highlight: hlLine, record: penB1, clear: broomA1, settings: gearC2 };
+
+document.getElementById('app').innerHTML += `
+  <h2><span class="no">04</span>顶栏组合预览<span class="note">左：改前 · 右：图标改后（排序见 05）</span></h2>
+  <div class="bar">
+    <div class="label">改前</div>
+    <div class="toolbar">${toolbar(before)}</div>
+    <div class="label" style="margin-top:12px">改后</div>
+    <div class="toolbar">${toolbar(after)}</div>
+    <div class="toolbar lightRow" style="height:34px;margin-top:10px">${toolbar(after)
+      .replace(/class="btn hov"/g, 'class="btn"')}</div>
+  </div>`;
+
+/* ---------- 05 顶栏重排 ---------- */
+const barBtn = (inner) => `<div class="btn">${S(inner, 16)}</div>`;
+const connPill = `<div class="pill">${S(ICON.power, 14)}连接</div>`;
+const barSep = `<div class="sep"></div>`;
+const barGrow = `<div class="grow"></div>`;
+
+const schemeA = [connPill, barSep, barBtn(ICON.search), barBtn(ICON.clock), barBtn(hlLine),
+  barBtn(penB1), barBtn(broomA1), barGrow, barBtn(ICON.compose), barSep,
+  barBtn(gearC2), barBtn(ICON.sidebar)];
+const schemeB = [connPill, barSep, barBtn(ICON.search), barBtn(ICON.clock),
+  barBtn(penB1), barBtn(broomA1), barGrow, barBtn(ICON.compose), barSep,
+  barBtn(gearC2), barBtn(ICON.sidebar)];
+const schemeC = [connPill, barSep, barBtn(ICON.search), barBtn(ICON.clock), barBtn(hlLine),
+  barBtn(penB1), barBtn(broomA1), barBtn(ICON.compose), barGrow,
+  barBtn(gearC2), barBtn(ICON.sidebar)];
+// 你的调整：侧栏 ↔ 搜索；搜索/输入条在左、设置最右，竖线隔开
+const schemeFinal = [connPill, barSep, barBtn(ICON.sidebar), barBtn(ICON.clock), barBtn(hlLine),
+  barBtn(penB1), barBtn(broomA1), barGrow, barBtn(ICON.search), barBtn(ICON.compose),
+  barSep, barBtn(gearC2)];
+
+const schemeRow = (items) => `<div class="toolbar">${items.join('')}</div>`;
+
+document.getElementById('app').innerHTML += `
+  <h2><span class="no">05</span>顶栏重排<span class="note">连接按钮最左；高亮按钮换图标或删除</span></h2>
+  <div class="bar">
+    <div class="label">高亮按钮备选（H1 在 16px 下不太好认，备了两版更直白的）</div>
+    <div class="toolbar" style="gap:24px;height:auto">
+      <div class="bigOpt"><div class="glyph">${S(hlPen, 48)}</div><div class="opt">${S(hlPen, 16)}<span>H1 斜置荧光笔</span></div></div>
+      <div class="bigOpt"><div class="glyph">${S(hlPen2, 48)}</div><div class="opt">${S(hlPen2, 16)}<span>H1b 荧光笔+高亮线</span></div></div>
+      <div class="bigOpt"><div class="glyph">${S(hlLine, 48)}</div><div class="opt">${S(hlLine, 16)}<span>H1c 文本高亮<span class="pickTag">已选</span></span></div></div>
+      <div class="bigOpt"><div class="glyph">${S(hlSpark, 48)}</div><div class="opt">${S(hlSpark, 16)}<span>H2 星芒</span></div></div>
+      <div class="opt" style="margin-left:8px"><span>或者直接删掉这个按钮</span></div>
+    </div>
+
+    <div class="label" style="margin-top:18px">方案 A · 两组式（保留高亮）</div>
+    ${schemeRow(schemeA)}
+    <div class="label" style="margin-top:12px">方案 B · 精简式（去掉高亮）</div>
+    ${schemeRow(schemeB)}
+    <div class="label" style="margin-top:12px">方案 C · 输入条并入视图组</div>
+    ${schemeRow(schemeC)}
+    <div class="label chosen" style="margin-top:16px">采用 · 你的调整（侧栏 ↔ 搜索；搜索/输入条在左、设置最右）</div>
+    ${schemeRow(schemeFinal)}
+  </div>`;
+
+/* ---------- 16px 光栅化预览（×4 最近邻放大，检查真实尺寸可读性） ---------- */
+(async () => {
+  const wrapSvg = (inner) =>
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" ` +
+    `fill="none" stroke="#8b94a5" stroke-width="1.5" stroke-linecap="butt" stroke-linejoin="miter">${inner}</svg>`;
+
+  for (const { key, inner } of pixQueue) {
+    const img = new Image();
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(wrapSvg(inner));
+    try { await img.decode(); } catch { continue; }
+
+    const small = document.createElement('canvas');
+    small.width = small.height = 16;
+    small.getContext('2d').drawImage(img, 0, 0, 16, 16);
+
+    const big = document.createElement('canvas');
+    big.width = big.height = 64;
+    const g = big.getContext('2d');
+    g.imageSmoothingEnabled = false;
+    g.drawImage(small, 0, 0, 64, 64);
+    big.className = 'pix';
+
+    const cell = document.createElement('div');
+    cell.className = 'pixWrap';
+    cell.innerHTML = '<span class="cap">×4</span>';
+    cell.appendChild(big);
+    document.querySelector(`.card[data-key="${key}"] .row`).appendChild(cell);
+  }
+})();
+</script>
+</body>
+</html>

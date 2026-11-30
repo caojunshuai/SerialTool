@@ -1355,7 +1355,7 @@ body {
     recBtn.classList.toggle("recording", !!s && s.recording);
     recBtn.classList.toggle("on", !!s && s.recording);
     recBtn.classList.toggle("amber", !!s && s.recording);
-    recBtn.title = s && s.recording ? "停止保存日志" : "保存日志";
+    recBtn.title = s && s.recording ? "停止保存" : "保存日志";
     clearBtn.disabled = !has;
     searchBtn.disabled = !has;
     sendBtn.disabled = !connected || !sendInput.value.trim();
