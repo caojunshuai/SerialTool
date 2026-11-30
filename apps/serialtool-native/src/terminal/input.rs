@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use alacritty_terminal::grid::Row;
 use alacritty_terminal::index::{Column, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
@@ -10,7 +12,7 @@ use eframe::egui::{
 
 use crate::selection::HistorySelection;
 
-use super::TerminalView;
+use super::{TerminalView, IME_FOLLOW};
 
 /// 程序请求的鼠标上报粒度。
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -296,6 +298,7 @@ impl TerminalView {
             // 鼠标点击发生在 gained_focus 检查之后，必须在这里重新启用输入法上下文
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::IMEAllowed(true));
+            self.ime_follow_until = Some(Instant::now() + IME_FOLLOW);
         }
         if forwarding {
             self.history_selection = None;
@@ -434,8 +437,10 @@ impl TerminalView {
         let mut select_all_requested = false;
         let mut scroll_steps = 0i32;
         ui.input(|input| {
+            let composing = ime_composing(&input.events);
             for event in &input.events {
                 match event {
+                    Event::Text(_) if composing => {}
                     Event::Text(text) => out.extend_from_slice(text.as_bytes()),
                     Event::Paste(text) => {
                         out.extend_from_slice(&paste_bytes(text, bracketed));
@@ -597,5 +602,12 @@ impl TerminalView {
         out
     }
 
+}
+
+/// 本帧是否处于输入法组合中；组合期间的按键文字由输入法接管，不能转发给终端。
+pub(super) fn ime_composing(events: &[egui::Event]) -> bool {
+    events.iter().any(|event| {
+        matches!(event, Event::Ime(ImeEvent::Preedit(text)) if !text.is_empty())
+    })
 }
 

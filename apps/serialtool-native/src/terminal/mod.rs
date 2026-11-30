@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use alacritty_terminal::event::{Event as TermEvent, EventListener, WindowSize};
 use alacritty_terminal::grid::Dimensions;
@@ -42,6 +43,10 @@ const GRID_HISTORY: usize = 1_000;
 const HISTORY_GALLEY_CACHE: usize = 2_000;
 const SCROLLBAR_WIDTH: f32 = 12.0;
 const SCROLLBAR_THUMB_MIN: f32 = 24.0;
+/// 光标连续可见超过该时长才绘制，过滤 tmux 重绘时 ?25h/?25l 的瞬态。
+const CURSOR_SHOW_DELAY: Duration = Duration::from_millis(100);
+/// 用户输入后继续跟随硬件光标的时长；超时后冻结输入法锚点。
+const IME_FOLLOW: Duration = Duration::from_millis(300);
 
 #[derive(Clone, Copy)]
 struct TermSize {
@@ -85,6 +90,8 @@ pub struct View<'a> {
 /// 由 `take_replies` 取出后写回会话。
 struct QueryListener {
     replies: Rc<RefCell<Vec<u8>>>,
+    /// 程序通过 OSC 52 写入剪贴板的文本
+    clipboard: Rc<RefCell<Option<String>>>,
     /// (行, 列, 单元格宽, 单元格高)，窗口尺寸查询用
     viewport: Rc<StdCell<(u16, u16, u16, u16)>>,
 }
@@ -94,6 +101,9 @@ impl EventListener for QueryListener {
         match event {
             TermEvent::PtyWrite(text) => {
                 self.replies.borrow_mut().extend_from_slice(text.as_bytes());
+            }
+            TermEvent::ClipboardStore(_, text) => {
+                *self.clipboard.borrow_mut() = Some(text);
             }
             TermEvent::ColorRequest(index, format) => {
                 let reply = format(query_color(index));
@@ -134,6 +144,8 @@ pub struct TerminalView {
     processor: Processor<StdSyncHandler>,
     /// 待写回会话的查询应答
     replies: Rc<RefCell<Vec<u8>>>,
+    /// 待写入系统剪贴板的文本（OSC 52）
+    clipboard: Rc<RefCell<Option<String>>>,
     viewport: Rc<StdCell<(u16, u16, u16, u16)>>,
     size: TermSize,
     scroll_acc: f32,
@@ -163,6 +175,12 @@ pub struct TerminalView {
     auto_copy: bool,
     menu_open: bool,
     menu_pos: Option<Pos2>,
+    /// 硬件光标从何时起持续可见
+    cursor_shown_at: Option<Instant>,
+    /// 输入法锚点（屏幕行列），冻结后不再跟随后台重绘
+    ime_anchor: Option<(usize, usize)>,
+    /// 用户输入后继续跟随光标的截止时间
+    ime_follow_until: Option<Instant>,
 }
 
 impl TerminalView {
@@ -176,15 +194,18 @@ impl TerminalView {
             ..Default::default()
         };
         let replies = Rc::new(RefCell::new(Vec::new()));
+        let clipboard = Rc::new(RefCell::new(None));
         let viewport = Rc::new(StdCell::new((24, 80, 8, 16)));
         let listener = QueryListener {
             replies: replies.clone(),
+            clipboard: clipboard.clone(),
             viewport: viewport.clone(),
         };
         Self {
             term: Term::new(config, &size, listener),
             processor: Processor::new(),
             replies,
+            clipboard,
             viewport,
             size,
             scroll_acc: 0.0,
@@ -210,6 +231,9 @@ impl TerminalView {
             auto_copy: true,
             menu_open: false,
             menu_pos: None,
+            cursor_shown_at: None,
+            ime_anchor: None,
+            ime_follow_until: None,
         }
     }
 
@@ -276,6 +300,11 @@ impl TerminalView {
     /// 取出终端对程序查询的应答，调用方负责写回会话。
     pub fn take_replies(&mut self) -> Vec<u8> {
         std::mem::take(&mut *self.replies.borrow_mut())
+    }
+
+    /// 取出程序通过 OSC 52 写入剪贴板的文本。
+    pub fn take_clipboard(&mut self) -> Option<String> {
+        self.clipboard.borrow_mut().take()
     }
 
     /// 上翻、搜索前把屏幕窗口里的待定行提交进历史。
@@ -516,6 +545,12 @@ impl TerminalView {
         }
 
         let mut input = self.collect_input(ui, &response, view.capture_keys);
+        let typing = !view.capture_keys
+            && response.has_focus()
+            && ui.input(|state| has_input_event(&state.events));
+        if !input.is_empty() || typing {
+            self.ime_follow_until = Some(Instant::now() + IME_FOLLOW);
+        }
         input.extend(self.collect_mouse(ui, &response));
         input.extend(wheel);
 
@@ -550,6 +585,8 @@ impl TerminalView {
             }
         }
 
+        let cursor_ready = self.cursor_draw_ready(ui);
+        let app_caret = render::app_drawn_caret(&self.term, self.size);
         ui.painter_at(rect).rect_filled(rect, 0.0, bg());
         if self.history_view.is_some() && !self.history_rows.is_empty() {
             draw_history(
@@ -574,6 +611,7 @@ impl TerminalView {
                 self.size,
                 view.highlighter,
                 pattern.as_ref(),
+                cursor_ready && app_caret.is_none(),
             );
         }
         if view.timestamps {
@@ -587,11 +625,64 @@ impl TerminalView {
         }
         self.draw_scrollbar(ui, rect, scrollbar_hit);
         if response.has_focus() {
-            self.report_ime_caret(ui, content, cell_width, row_height);
+            self.report_ime_caret(
+                ui,
+                content,
+                cell_width,
+                row_height,
+                cursor_ready,
+                app_caret,
+            );
         }
         input
     }
 
+    /// 光标稳定可见后才绘制，过滤 tmux 重绘时一闪而过的显示状态。
+    fn cursor_draw_ready(&mut self, ui: &egui::Ui) -> bool {
+        if !self.term.mode().contains(TermMode::SHOW_CURSOR) {
+            self.cursor_shown_at = None;
+            return false;
+        }
+        let now = Instant::now();
+        if self.cursor_shown_at.is_none() {
+            self.cursor_shown_at = Some(now);
+        }
+        let elapsed = self
+            .cursor_shown_at
+            .map(|since| now.duration_since(since))
+            .unwrap_or_default();
+        let ready = cursor_ready_after(Some(elapsed));
+        if !ready {
+            ui.ctx().request_repaint_after(
+                CURSOR_SHOW_DELAY.saturating_sub(elapsed),
+            );
+        }
+        ready
+    }
+
+}
+
+fn cursor_ready_after(visible_for: Option<Duration>) -> bool {
+    visible_for.is_some_and(|duration| duration >= CURSOR_SHOW_DELAY)
+}
+
+/// 本帧是否有键盘或输入法事件；中文输入的预编辑不产生终端字节，同样要跟随光标。
+fn has_input_event(events: &[egui::Event]) -> bool {
+    events.iter().any(|event| match event {
+        egui::Event::Key { pressed, .. } => *pressed,
+        egui::Event::Text(_) | egui::Event::Ime(_) | egui::Event::Paste(_) => true,
+        _ => false,
+    })
+}
+
+/// 光标稳定可见、或用户刚输入过、或还没有锚点时更新输入法位置。
+fn ime_should_follow(stable: bool, following: bool, anchored: bool) -> bool {
+    stable || following || !anchored
+}
+
+/// 单元格是否落在行尾两格内。
+fn at_line_end(column: usize, columns: usize) -> bool {
+    column + 2 >= columns
 }
 
 
@@ -605,6 +696,68 @@ mod tests {
 
     use super::input::paste_bytes;
     use super::render::row_overrides;
+
+    #[test]
+    fn cursor_waits_until_stable() {
+        assert!(!cursor_ready_after(None));
+        assert!(!cursor_ready_after(Some(Duration::from_millis(99))));
+        assert!(cursor_ready_after(Some(Duration::from_millis(100))));
+    }
+
+    #[test]
+    fn ime_preedit_text_is_not_forwarded() {
+        let events = [
+            egui::Event::Ime(egui::ImeEvent::Preedit("ni".into())),
+            egui::Event::Text("n".into()),
+        ];
+        assert!(super::input::ime_composing(&events));
+        let plain = [egui::Event::Text("n".into())];
+        assert!(!super::input::ime_composing(&plain));
+    }
+
+    #[test]
+    fn ime_preedit_counts_as_typing() {
+        let preedit = egui::Event::Ime(egui::ImeEvent::Preedit("ni".into()));
+        assert!(has_input_event(&[preedit]));
+        let release = egui::Event::Key {
+            key: egui::Key::A,
+            physical_key: None,
+            pressed: false,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        assert!(!has_input_event(&[release]));
+        assert!(!has_input_event(&[egui::Event::PointerMoved(Pos2::ZERO)]));
+    }
+
+    #[test]
+    fn finds_app_drawn_caret() {
+        let term = test_term(b"ab\x1b[7m \x1b[0m");
+        let size = TermSize {
+            lines: 2,
+            columns: 20,
+        };
+        assert_eq!(super::render::app_drawn_caret(&term, size), Some((0, 2)));
+        assert_eq!(
+            super::render::app_drawn_caret(&test_term(b"plain"), size),
+            None
+        );
+    }
+
+    #[test]
+    fn line_end_cells_are_rejected() {
+        assert!(!at_line_end(212, 215));
+        assert!(at_line_end(213, 215));
+        assert!(at_line_end(214, 215));
+    }
+
+    #[test]
+    fn ime_follows_until_anchored() {
+        assert!(ime_should_follow(true, false, true));
+        assert!(ime_should_follow(false, true, true));
+        assert!(ime_should_follow(false, false, false));
+        assert!(!ime_should_follow(false, false, true));
+    }
 
     #[test]
     fn paste_normalizes_line_endings() {
@@ -743,6 +896,14 @@ mod tests {
         let mut out = Vec::new();
         push_mouse_report(&mut out, MouseEncoding::Legacy, 64, 0, 0, false);
         assert_eq!(out, b"\x1b[M`!!");
+    }
+
+    #[test]
+    fn osc52_stores_clipboard_text() {
+        let mut view = TerminalView::new(13.0, 100);
+        let ctx = egui::Context::default();
+        view.feed(&ctx, b"\x1b]52;;aGVsbG8=\x07");
+        assert_eq!(view.take_clipboard().as_deref(), Some("hello"));
     }
 
     #[test]

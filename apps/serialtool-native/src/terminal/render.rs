@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Instant;
 
+use alacritty_terminal::event::EventListener;
 use alacritty_terminal::grid::Row;
 use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::term::cell::{Cell, Flags};
@@ -206,6 +208,7 @@ impl Renderer {
         size: TermSize,
         highlighter: Option<&Highlighter>,
         search: Option<&SearchPattern>,
+        draw_cursor: bool,
     ) {
         let (cell_width, row_height, baseline) = {
             let metrics = self.metrics.as_ref().expect("字体度量未初始化");
@@ -362,50 +365,54 @@ impl Renderer {
             }
         }
 
-        let content = term.renderable_content();
-        let cursor = content.cursor;
-        let cursor_row = cursor.point.line.0 + offset;
-        if cursor_row >= 0 && (cursor_row as usize) < size.lines {
-            let x = rect.left() + cursor.point.column.0 as f32 * cell_width;
-            let y = rect.top() + cursor_row as f32 * row_height;
-            let cursor_rect =
-                Rect::from_min_size(Pos2::new(x, y), Vec2::new(cell_width, row_height));
-            match cursor.shape {
-                CursorShape::Hidden => {}
-                CursorShape::Block => {
-                    painter.rect_filled(
-                        cursor_rect,
-                        0.0,
-                        Color32::from_rgba_unmultiplied(0xdc, 0xdf, 0xe4, 96),
-                    );
-                }
-                CursorShape::HollowBlock => {
-                    painter.rect_stroke(
-                        cursor_rect,
-                        0.0,
-                        Stroke::new(1.0_f32, cursor_color()),
-                        StrokeKind::Inside,
-                    );
-                }
-                CursorShape::Underline => {
-                    painter.rect_filled(
-                        Rect::from_min_max(
-                            Pos2::new(x, y + row_height - 2.0),
-                            Pos2::new(x + cell_width, y + row_height),
-                        ),
-                        0.0,
-                        cursor_color(),
-                    );
-                }
-                CursorShape::Beam => {
-                    painter.rect_filled(
-                        Rect::from_min_max(
-                            Pos2::new(x, y),
-                            Pos2::new(x + 1.5, y + row_height),
-                        ),
-                        0.0,
-                        cursor_color(),
-                    );
+        if draw_cursor {
+            let content = term.renderable_content();
+            let cursor = content.cursor;
+            let cursor_row = cursor.point.line.0 + offset;
+            if cursor_row >= 0 && (cursor_row as usize) < size.lines {
+                let x = rect.left() + cursor.point.column.0 as f32 * cell_width;
+                let y = rect.top() + cursor_row as f32 * row_height;
+                let cursor_rect = Rect::from_min_size(
+                    Pos2::new(x, y),
+                    Vec2::new(cell_width, row_height),
+                );
+                match cursor.shape {
+                    CursorShape::Hidden => {}
+                    CursorShape::Block => {
+                        painter.rect_filled(
+                            cursor_rect,
+                            0.0,
+                            Color32::from_rgba_unmultiplied(0xdc, 0xdf, 0xe4, 96),
+                        );
+                    }
+                    CursorShape::HollowBlock => {
+                        painter.rect_stroke(
+                            cursor_rect,
+                            0.0,
+                            Stroke::new(1.0_f32, cursor_color()),
+                            StrokeKind::Inside,
+                        );
+                    }
+                    CursorShape::Underline => {
+                        painter.rect_filled(
+                            Rect::from_min_max(
+                                Pos2::new(x, y + row_height - 2.0),
+                                Pos2::new(x + cell_width, y + row_height),
+                            ),
+                            0.0,
+                            cursor_color(),
+                        );
+                    }
+                    CursorShape::Beam => {
+                        painter.rect_filled(
+                            Rect::from_min_max(
+                                Pos2::new(x, y),
+                                Pos2::new(x + 1.5, y + row_height),
+                            ),
+                            0.0,
+                            cursor_color(),
+                        );
+                    }
                 }
             }
         }
@@ -740,21 +747,42 @@ impl TerminalView {
 
     /// 把输入法的候选框定位到终端光标所在单元格。
     pub(super) fn report_ime_caret(
-        &self,
+        &mut self,
         ui: &egui::Ui,
         content: Rect,
         cell_width: f32,
         row_height: f32,
+        cursor_ready: bool,
+        app_caret: Option<(usize, usize)>,
     ) {
-        let grid = self.term.grid();
-        let row = (grid.cursor.point.line.0 + grid.display_offset() as i32)
-            .clamp(0, self.size.lines.saturating_sub(1) as i32);
-        let column = grid
-            .cursor
-            .point
-            .column
-            .0
-            .min(self.size.columns.saturating_sub(1));
+        let (row, column) = {
+            let grid = self.term.grid();
+            let row = (grid.cursor.point.line.0 + grid.display_offset() as i32)
+                .clamp(0, self.size.lines.saturating_sub(1) as i32)
+                as usize;
+            let column = grid
+                .cursor
+                .point
+                .column
+                .0
+                .min(self.size.columns.saturating_sub(1));
+            (row, column)
+        };
+        if let Some(caret) = app_caret {
+            self.ime_anchor = Some(caret);
+        } else {
+            let following = self
+                .ime_follow_until
+                .is_some_and(|deadline| Instant::now() < deadline);
+            // 隐藏光标停在行尾多半是整行补齐后的落点，不是输入位置，不拿它当锚点。
+            let line_end = super::at_line_end(column, self.size.columns);
+            if !line_end
+                && super::ime_should_follow(cursor_ready, following, self.ime_anchor.is_some())
+            {
+                self.ime_anchor = Some((row, column));
+            }
+        }
+        let (row, column) = self.ime_anchor.unwrap_or((row, column));
         let caret = Rect::from_min_size(
             Pos2::new(
                 content.left() + column as f32 * cell_width,
@@ -766,10 +794,11 @@ impl TerminalView {
             .ctx()
             .layer_transform_to_global(ui.layer_id())
             .unwrap_or_default();
+        let global = to_global * caret;
         ui.ctx().output_mut(|output| {
             output.ime = Some(egui::output::IMEOutput {
-                rect: to_global * caret,
-                cursor_rect: to_global * caret,
+                rect: global,
+                cursor_rect: global,
             });
         });
     }
@@ -1045,3 +1074,22 @@ pub(super) fn cell_colors(cell: &Cell) -> (Color32, Color32) {
     (foreground, background)
 }
 
+/// 程序自己画的光标：可见区域里反色的空格单元格（如 Claude 输入行的反色空格）。
+pub(super) fn app_drawn_caret<T: EventListener>(
+    term: &Term<T>,
+    size: TermSize,
+) -> Option<(usize, usize)> {
+    let grid = term.grid();
+    let offset = grid.display_offset() as i32;
+    let mut caret = None;
+    for row in 0..size.lines {
+        let cells = &grid[Line(row as i32 - offset)];
+        for column in 0..size.columns {
+            let cell = &cells[Column(column)];
+            if cell.flags.contains(Flags::INVERSE) && cell.c == ' ' {
+                caret = Some((row, column));
+            }
+        }
+    }
+    caret
+}

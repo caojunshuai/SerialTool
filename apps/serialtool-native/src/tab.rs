@@ -234,6 +234,9 @@ impl Tab {
         }
         let replies = self.terminal.take_replies();
         self.send(&replies);
+        if let Some(text) = self.terminal.take_clipboard() {
+            ctx.copy_text(text);
+        }
 
         if let Some(message) = closed {
             self.session = None;
