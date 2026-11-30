@@ -535,6 +535,7 @@ impl eframe::App for App {
                         case_sensitive: tab.search.case_sensitive,
                         use_regex: tab.search.use_regex,
                         timestamps: self.settings.timestamps,
+                        alt_screen: tab.terminal.alt_screen(),
                         right_click: terminal::RightClick::from_setting(
                             &self.settings.right_click,
                         ),

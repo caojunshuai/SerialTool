@@ -106,6 +106,7 @@ impl App {
             .unwrap_or(false);
         let timestamps = self.settings.timestamps;
         let enhance = self.settings.enhance;
+        let alt_screen = self.tabs[index].terminal.alt_screen();
         let mut toggle_connect = false;
         let mut toggle_record = false;
         let mut clear = false;
@@ -147,7 +148,10 @@ impl App {
             if toolbar_toggle(ui, enhance, "高亮") {
                 toggle_enhance = true;
             }
-            if toolbar_toggle(ui, false, "清屏") {
+            if ui
+                .add_enabled_ui(!alt_screen, |ui| toolbar_toggle(ui, false, "清屏"))
+                .inner
+            {
                 clear = true;
             }
 

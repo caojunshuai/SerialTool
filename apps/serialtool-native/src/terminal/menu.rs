@@ -148,7 +148,7 @@ impl TerminalView {
                 ui.close();
             }
             ui.separator();
-            if menu_item(ui, "清屏", view.clear_shortcut, true) {
+            if menu_item(ui, "清屏", view.clear_shortcut, !view.alt_screen) {
                 action.clear = true;
                 ui.close();
             }

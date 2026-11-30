@@ -80,6 +80,8 @@ pub struct View<'a> {
     pub case_sensitive: bool,
     pub use_regex: bool,
     pub timestamps: bool,
+    /// 程序处于备用屏幕，禁止清屏
+    pub alt_screen: bool,
     pub right_click: RightClick,
     pub clear_shortcut: &'a str,
     /// 右键菜单「打开日志文件夹」的目标目录；None 时该项不可用
@@ -313,6 +315,11 @@ impl TerminalView {
         self.recorder.flush();
     }
 
+    /// 是否处于备用屏幕；top/htop/tmux 这类全屏程序自己维护画面，不能替它清屏。
+    pub fn alt_screen(&self) -> bool {
+        self.term.mode().contains(TermMode::ALT_SCREEN)
+    }
+
     /// 备屏没有历史行，用 alacritty 的损坏行记录每一行最后一次更新时间。
     fn update_alt_stamps(&mut self) {
         if !self.term.mode().contains(TermMode::ALT_SCREEN) {
@@ -404,6 +411,9 @@ impl TerminalView {
     }
 
     pub fn clear(&mut self, ctx: &egui::Context) {
+        if self.alt_screen() {
+            return;
+        }
         self.feed(ctx, b"\x1b[2J\x1b[H");
         self.recorder.clear();
         self.history_view = None;
@@ -729,6 +739,29 @@ mod tests {
         };
         assert!(!has_input_event(&[release]));
         assert!(!has_input_event(&[egui::Event::PointerMoved(Pos2::ZERO)]));
+    }
+
+    #[test]
+    fn clear_is_ignored_in_alt_screen() {
+        let mut view = TerminalView::new(13.0, 100);
+        let ctx = egui::Context::default();
+        view.feed(&ctx, b"\x1b[?1049hhello");
+        assert!(view.alt_screen());
+        view.clear(&ctx);
+        let grid = view.term.grid();
+        let text: String = (0..5).map(|i| grid[Line(0)][Column(i)].c).collect();
+        assert_eq!(text, "hello");
+    }
+
+    #[test]
+    fn clear_blanks_main_screen() {
+        let mut view = TerminalView::new(13.0, 100);
+        let ctx = egui::Context::default();
+        view.feed(&ctx, b"hello");
+        view.clear(&ctx);
+        let grid = view.term.grid();
+        let text: String = (0..5).map(|i| grid[Line(0)][Column(i)].c).collect();
+        assert_eq!(text, "     ");
     }
 
     #[test]
