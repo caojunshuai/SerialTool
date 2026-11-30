@@ -41,6 +41,7 @@ use render::{draw_history, HistoryRow, Renderer};
 /// 1000 行正好是 alacritty 一次惰性分配的块大小，足够 resize 取行。
 const GRID_HISTORY: usize = 1_000;
 const HISTORY_GALLEY_CACHE: usize = 2_000;
+const CONTENT_PADDING: f32 = 8.0;
 const SCROLLBAR_WIDTH: f32 = 12.0;
 const SCROLLBAR_THUMB_MIN: f32 = 24.0;
 /// 光标连续可见超过该时长才绘制，过滤 tmux 重绘时 ?25h/?25l 的瞬态。
@@ -446,7 +447,7 @@ impl TerminalView {
             let gutter = if view.timestamps {
                 (metrics.stamp_width + 10.0).min(rect.width() * 0.4)
             } else {
-                0.0
+                CONTENT_PADDING
             };
             (metrics.cell_width, metrics.row_height, gutter)
         };
