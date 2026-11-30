@@ -150,6 +150,10 @@ pub struct Settings {
     pub font_family: String,
     /// 左侧栏宽度（px）
     pub sidebar_width: u32,
+    /// 侧栏位置：left（默认）/ right
+    pub sidebar_side: String,
+    /// 侧栏是否隐藏
+    pub sidebar_hidden: bool,
     /// 独立时间戳列
     pub timestamps: bool,
     /// 规则高亮
@@ -178,6 +182,8 @@ impl Default for Settings {
             font_size: 13,
             font_family: String::new(),
             sidebar_width: 290,
+            sidebar_side: "left".into(),
+            sidebar_hidden: false,
             timestamps: true,
             enhance: true,
             shortcut_search: "Ctrl+F".into(),

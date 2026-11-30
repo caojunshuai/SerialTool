@@ -21,6 +21,8 @@ impl App {
         let mut close = None;
         let mut create = false;
         let mut open_settings = false;
+        let mut toggle_sidebar = false;
+        let sidebar_visible = !self.settings.sidebar_hidden;
         ui.horizontal_centered(|ui| {
             let list_width = (ui.available_width() - 44.0).max(80.0);
             ui.spacing_mut().item_spacing.x = 0.0;
@@ -53,11 +55,30 @@ impl App {
                     if settings_button(ui, "设置") {
                         open_settings = true;
                     }
+                    let label = if sidebar_visible {
+                        "隐藏侧栏"
+                    } else {
+                        "显示侧栏"
+                    };
+                    let button = egui::Button::new(
+                        RichText::new(label)
+                            .size(12.5)
+                            .color(theme::text_faint()),
+                    )
+                    .fill(egui::Color32::TRANSPARENT)
+                    .stroke(Stroke::NONE);
+                    if ui.add(button).clicked() {
+                        toggle_sidebar = true;
+                    }
                 },
             );
         });
         bottom_line(ui);
 
+        if toggle_sidebar {
+            self.settings.sidebar_hidden = !self.settings.sidebar_hidden;
+            self.save_settings();
+        }
         if open_settings {
             self.settings_dialog
                 .open(&self.settings, &self.default_record_dir);

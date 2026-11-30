@@ -249,6 +249,25 @@ impl SettingsDialog {
                     }
                 });
         });
+        form_row(ui, "侧栏位置", |ui| {
+            egui::ComboBox::from_id_salt("settings-sidebar-side")
+                .selected_text(sidebar_side_text(&settings.sidebar_side))
+                .width(240.0)
+                .show_ui(ui, |ui| {
+                    for (value, label) in [("left", "左侧"), ("right", "右侧")] {
+                        if ui
+                            .selectable_value(
+                                &mut settings.sidebar_side,
+                                value.to_string(),
+                                label,
+                            )
+                            .changed()
+                        {
+                            actions.save = true;
+                        }
+                    }
+                });
+        });
         form_row(ui, "日志字号", |ui| {
             let mut size = settings.font_size;
             if ui
@@ -299,6 +318,9 @@ impl SettingsDialog {
         });
         ui.add_space(4.0);
         if ui.checkbox(&mut settings.timestamps, "左侧时间戳列").changed() {
+            actions.save = true;
+        }
+        if ui.checkbox(&mut settings.sidebar_hidden, "隐藏侧栏").changed() {
             actions.save = true;
         }
     }
@@ -771,6 +793,14 @@ fn font_family_text(value: &str) -> &str {
         "默认"
     } else {
         value
+    }
+}
+
+fn sidebar_side_text(value: &str) -> &'static str {
+    if value == "right" {
+        "右侧"
+    } else {
+        "左侧"
     }
 }
 

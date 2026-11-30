@@ -401,21 +401,28 @@ impl eframe::App for App {
                 self.status_bar(ui);
             });
 
-        let sidebar = egui::SidePanel::left("sidebar")
-            .resizable(true)
-            .default_width(self.sidebar_width)
-            .min_width(SIDEBAR_MIN)
-            .max_width(SIDEBAR_MAX)
-            .frame(egui::Frame::new().fill(theme::sidebar()))
-            .show(ctx, |ui| {
-                self.sidebar(ui);
-            });
-        let width = sidebar.response.rect.width();
-        if (width - self.sidebar_width).abs() > 0.5 {
-            self.sidebar_width = width;
-            self.settings.sidebar_width = width.round() as u32;
-            if !ctx.input(|input| input.pointer.any_down()) {
-                self.save_settings();
+        if !self.settings.sidebar_hidden {
+            let panel = if self.settings.sidebar_side == "right" {
+                egui::SidePanel::right("sidebar")
+            } else {
+                egui::SidePanel::left("sidebar")
+            };
+            let sidebar = panel
+                .resizable(true)
+                .default_width(self.sidebar_width)
+                .min_width(SIDEBAR_MIN)
+                .max_width(SIDEBAR_MAX)
+                .frame(egui::Frame::new().fill(theme::sidebar()))
+                .show(ctx, |ui| {
+                    self.sidebar(ui);
+                });
+            let width = sidebar.response.rect.width();
+            if (width - self.sidebar_width).abs() > 0.5 {
+                self.sidebar_width = width;
+                self.settings.sidebar_width = width.round() as u32;
+                if !ctx.input(|input| input.pointer.any_down()) {
+                    self.save_settings();
+                }
             }
         }
 
@@ -467,8 +474,13 @@ impl eframe::App for App {
                                 .color(theme::text()),
                         );
                         ui.add_space(6.0);
+                        let hint = if self.settings.sidebar_hidden {
+                            "侧栏已隐藏，点击顶部「侧栏」按钮显示"
+                        } else {
+                            "在侧栏选择连接配置，或新建一个"
+                        };
                         ui.label(
-                            RichText::new("在左侧选择连接配置，或新建一个")
+                            RichText::new(hint)
                                 .size(13.0)
                                 .color(theme::text_faint()),
                         );
