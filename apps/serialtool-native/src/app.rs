@@ -15,13 +15,14 @@ use crate::terminal;
 use crate::theme;
 use crate::views::widgets::top_line;
 use crate::{
-    SENDBAR_HEIGHT, SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN, STATUS_HEIGHT,
-    TAB_HEIGHT, TOOLBAR_HEIGHT,
+    ACTIONS_HEIGHT, FIND_HEIGHT, FIND_WIDTH, SENDBAR_HEIGHT, SIDEBAR_DEFAULT, SIDEBAR_MAX,
+    SIDEBAR_MIN, STATUS_HEIGHT, TAB_HEIGHT,
 };
 
 pub(crate) struct App {
     pub(crate) tabs: Vec<Tab>,
     pub(crate) active: usize,
+    pub(crate) composer_open: bool,
     pub(crate) next_id: u64,
     pub(crate) next_profile_seq: u64,
     pub(crate) profiles: Vec<Profile>,
@@ -46,14 +47,11 @@ pub(crate) struct App {
     pub(crate) loop_last: Instant,
 }
 
-
 impl App {
     pub(crate) fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let paths = serial_core::storage::AppPaths::resolve();
-        let mut settings = serial_core::storage::load_json(
-            &paths.settings_file,
-            serial_core::Settings::default(),
-        );
+        let mut settings =
+            serial_core::storage::load_json(&paths.settings_file, serial_core::Settings::default());
         normalize_font_family(&mut settings.font_family);
         theme::set_terminal_font(&settings.font_family);
         theme::install_fonts(&cc.egui_ctx);
@@ -74,6 +72,7 @@ impl App {
         let mut app = Self {
             tabs: Vec::new(),
             active: 0,
+            composer_open: false,
             next_id: 1,
             next_profile_seq: 0,
             profiles,
@@ -126,10 +125,7 @@ impl App {
     }
 
     pub(crate) fn save_settings(&self) {
-        let _ = serial_core::storage::save_json(
-            &self.settings_path,
-            &self.settings,
-        );
+        let _ = serial_core::storage::save_json(&self.settings_path, &self.settings);
     }
 
     pub(crate) fn record_dir(&self) -> PathBuf {
@@ -173,7 +169,11 @@ impl App {
     }
 
     pub(crate) fn save_macro(&mut self, item: Macro) {
-        match self.macros.iter_mut().find(|macro_item| macro_item.id == item.id) {
+        match self
+            .macros
+            .iter_mut()
+            .find(|macro_item| macro_item.id == item.id)
+        {
             Some(existing) => {
                 *existing = item.clone();
             }
@@ -194,11 +194,7 @@ impl App {
 
     pub(crate) fn new_macro_id(&mut self) -> String {
         self.next_macro_seq += 1;
-        format!(
-            "macro-{}-{}",
-            serial_core::now_ms(),
-            self.next_macro_seq
-        )
+        format!("macro-{}-{}", serial_core::now_ms(), self.next_macro_seq)
     }
 
     pub(crate) fn send_macro(&mut self, index: usize) {
@@ -226,11 +222,7 @@ impl App {
     }
 
     pub(crate) fn send_macro_by_id(&mut self, id: &str) {
-        if let Some(index) = self
-            .macros
-            .iter()
-            .position(|item| item.id == id)
-        {
+        if let Some(index) = self.macros.iter().position(|item| item.id == id) {
             self.send_macro(index);
         }
     }
@@ -312,7 +304,6 @@ impl App {
         }
         ctx.request_repaint();
     }
-
 }
 
 impl eframe::App for App {
@@ -325,26 +316,13 @@ impl eframe::App for App {
             .tabs
             .get(self.active)
             .is_some_and(|tab| tab.pending_ask.is_some());
-        let dialog_open = self.dialog.open
-            || self.settings_dialog.open
-            || self.macro_dialog.open
-            || auth_open;
-        let search_pressed = shortcut_pressed(
-            ctx,
-            &self.settings.shortcut_search,
-            "Ctrl+F",
-        );
-        let focus_send_pressed = shortcut_pressed(
-            ctx,
-            &self.settings.shortcut_focus_send,
-            "Alt+S",
-        );
-        let clear_pressed = shortcut_pressed(
-            ctx,
-            &self.settings.shortcut_clear,
-            "Ctrl+Shift+L",
-        );
-        if focus_send_pressed && !dialog_open {
+        let dialog_open =
+            self.dialog.open || self.settings_dialog.open || self.macro_dialog.open || auth_open;
+        let search_pressed = shortcut_pressed(ctx, &self.settings.shortcut_search, "Ctrl+F");
+        let focus_send_pressed = shortcut_pressed(ctx, &self.settings.shortcut_focus_send, "Alt+S");
+        let clear_pressed = shortcut_pressed(ctx, &self.settings.shortcut_clear, "Ctrl+Shift+L");
+        if focus_send_pressed && !dialog_open && !self.tabs.is_empty() {
+            self.composer_open = true;
             if let Some(tab) = self.tabs.get_mut(self.active) {
                 tab.send_focus = true;
             }
@@ -377,9 +355,7 @@ impl eframe::App for App {
             {
                 self.tabs[active].refresh_search(ctx, false);
             }
-            if self.tabs[active].search.needs_refresh()
-                && self.tabs[active].search.ready()
-            {
+            if self.tabs[active].search.needs_refresh() && self.tabs[active].search.ready() {
                 self.tabs[active].refresh_search(ctx, true);
             }
         }
@@ -401,6 +377,8 @@ impl eframe::App for App {
                 self.status_bar(ui);
             });
 
+        // 侧栏先于顶栏布局：侧栏顶到窗口最上面，标签行/图标行只占终端上方的宽度，
+        // 这样标签的左边缘和终端面板对齐。
         if !self.settings.sidebar_hidden {
             let panel = if self.settings.sidebar_side == "right" {
                 egui::SidePanel::right("sidebar")
@@ -427,24 +405,17 @@ impl eframe::App for App {
         }
 
         egui::TopBottomPanel::top("tabs")
-            .exact_height(TAB_HEIGHT)
-            .frame(egui::Frame::new().fill(theme::app()))
+            .exact_height(TAB_HEIGHT + ACTIONS_HEIGHT)
+            .frame(
+                egui::Frame::new()
+                    .fill(theme::app())
+                    .inner_margin(egui::Margin::symmetric(10, 0)),
+            )
             .show(ctx, |ui| {
-                self.tabs_bar(ui);
+                self.header(ui);
             });
 
-        if !self.tabs.is_empty() {
-            egui::TopBottomPanel::top("toolbar")
-                .exact_height(TOOLBAR_HEIGHT)
-                .frame(
-                    egui::Frame::new()
-                        .fill(theme::panel())
-                        .inner_margin(egui::Margin::symmetric(12, 0)),
-                )
-                .show(ctx, |ui| {
-                    self.toolbar(ui);
-                });
-
+        if !self.tabs.is_empty() && self.composer_open {
             egui::TopBottomPanel::bottom("sendbar")
                 .exact_height(SENDBAR_HEIGHT)
                 .frame(
@@ -465,9 +436,7 @@ impl eframe::App for App {
                 if self.tabs.is_empty() {
                     let mut create = false;
                     ui.vertical_centered(|ui| {
-                        ui.add_space(
-                            ((ui.available_height() - 150.0) / 2.0).max(0.0),
-                        );
+                        ui.add_space(((ui.available_height() - 150.0) / 2.0).max(0.0));
                         ui.label(
                             RichText::new("还没有打开的连接")
                                 .size(16.0)
@@ -475,15 +444,11 @@ impl eframe::App for App {
                         );
                         ui.add_space(6.0);
                         let hint = if self.settings.sidebar_hidden {
-                            "侧栏已隐藏，点击顶部「侧栏」按钮显示"
+                            "侧栏已隐藏，点击顶栏右侧的侧栏图标显示"
                         } else {
                             "在侧栏选择连接配置，或新建一个"
                         };
-                        ui.label(
-                            RichText::new(hint)
-                                .size(13.0)
-                                .color(theme::text_faint()),
-                        );
+                        ui.label(RichText::new(hint).size(13.0).color(theme::text_faint()));
                         ui.add_space(18.0);
                         let button = egui::Button::new(
                             RichText::new("+ 新建连接配置")
@@ -512,38 +477,43 @@ impl eframe::App for App {
                             .map(|info| PathBuf::from(info.dir))
                             .unwrap_or_else(|| record_root.clone())
                     });
-                    let capture = modal_open || focus_send_pressed || clear_pressed;
-                    let clear_shortcut =
-                        if self.settings.shortcut_clear.trim().is_empty() {
-                            "Ctrl+Shift+L"
-                        } else {
-                            self.settings.shortcut_clear.as_str()
-                        };
-                    let highlighter = if self.settings.enhance
-                        && !self.highlighter.is_empty()
-                    {
+                    let capture =
+                        modal_open || focus_send_pressed || clear_pressed || tab.search_focus;
+                    let clear_shortcut = if self.settings.shortcut_clear.trim().is_empty() {
+                        "Ctrl+Shift+L"
+                    } else {
+                        self.settings.shortcut_clear.as_str()
+                    };
+                    let highlighter = if self.settings.enhance && !self.highlighter.is_empty() {
                         Some(&self.highlighter)
                     } else {
                         None
                     };
-                    let view = terminal::View {
-                        capture_keys: capture,
-                        blocked: egui::Rect::NOTHING,
-                        matches: &tab.search.matches,
-                        current_match: tab.search.current_index(),
-                        search_query: &tab.search.query,
-                        case_sensitive: tab.search.case_sensitive,
-                        use_regex: tab.search.use_regex,
-                        timestamps: self.settings.timestamps,
-                        alt_screen: tab.terminal.alt_screen(),
-                        right_click: terminal::RightClick::from_setting(
-                            &self.settings.right_click,
-                        ),
-                        clear_shortcut,
-                        log_dir: log_dir.as_deref(),
-                        highlighter,
+                    let find_rect = if tab.search.open {
+                        Some(find_panel_rect(ui.max_rect()))
+                    } else {
+                        None
                     };
-                    let input = tab.terminal.show(ui, &view);
+                    let input = {
+                        let view = terminal::View {
+                            capture_keys: capture,
+                            blocked: find_rect.unwrap_or(egui::Rect::NOTHING),
+                            matches: &tab.search.matches,
+                            current_match: tab.search.current_index(),
+                            search_query: &tab.search.query,
+                            case_sensitive: tab.search.case_sensitive,
+                            use_regex: tab.search.use_regex,
+                            timestamps: self.settings.timestamps,
+                            alt_screen: tab.terminal.alt_screen(),
+                            right_click: terminal::RightClick::from_setting(
+                                &self.settings.right_click,
+                            ),
+                            clear_shortcut,
+                            log_dir: log_dir.as_deref(),
+                            highlighter,
+                        };
+                        tab.terminal.show(ui, &view)
+                    };
                     tab.send(&input);
                     let (columns, lines) = tab.terminal.term_size();
                     if tab.last_pty_size != Some((columns, lines)) {
@@ -551,6 +521,9 @@ impl eframe::App for App {
                         if let Some(session) = tab.session.as_mut() {
                             session.resize(columns, lines);
                         }
+                    }
+                    if let Some(rect) = find_rect {
+                        tab.search_overlay(&ctx, rect);
                     }
                 }
             });
@@ -689,10 +662,17 @@ fn reply_ask(ask: shell_core::Ask, reply: auth_dialog::Reply) {
     }
 }
 
+/// 搜索浮层固定在终端右上角；窗口过窄时向左收，避免越界。
+fn find_panel_rect(panel: egui::Rect) -> egui::Rect {
+    let x = (panel.right() - 14.0 - FIND_WIDTH).max(panel.left() + 10.0);
+    egui::Rect::from_min_size(
+        egui::pos2(x, panel.top() + 10.0),
+        egui::vec2(FIND_WIDTH, FIND_HEIGHT),
+    )
+}
+
 fn shortcut_pressed(ctx: &egui::Context, text: &str, default: &str) -> bool {
-    let Some(shortcut) =
-        Shortcut::parse(text).or_else(|| Shortcut::parse(default))
-    else {
+    let Some(shortcut) = Shortcut::parse(text).or_else(|| Shortcut::parse(default)) else {
         return false;
     };
     ctx.input(|input| {
@@ -702,7 +682,6 @@ fn shortcut_pressed(ctx: &egui::Context, text: &str, default: &str) -> bool {
             .any(|event| shortcut.matches_event(event))
     })
 }
-
 
 fn macro_bytes(item: &Macro) -> Result<Vec<u8>, String> {
     if item.format == "hex" {
@@ -756,8 +735,7 @@ fn auto_demo() -> bool {
 #[cfg(windows)]
 fn process_memory_mb() -> f64 {
     use windows_sys::Win32::System::ProcessStatus::{
-        GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
-        PROCESS_MEMORY_COUNTERS_EX2,
+        GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX2,
     };
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
@@ -781,4 +759,3 @@ fn process_memory_mb() -> f64 {
 fn process_memory_mb() -> f64 {
     0.0
 }
-

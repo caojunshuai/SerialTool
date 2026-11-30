@@ -1,79 +1,214 @@
 mod cards;
+pub(crate) mod icons;
 pub(crate) mod widgets;
 
-use eframe::egui::{self, RichText, Stroke};
+use eframe::egui::{self, RichText};
 
 use crate::app::App;
 use crate::labels::{format_bytes, status_target};
 use crate::theme;
-use crate::TAB_HEIGHT;
+use crate::{ACTIONS_HEIGHT, TAB_HEIGHT};
 
 use cards::{macro_card, profile_card};
+use icons::Icon;
 use widgets::{
-    bottom_line, empty_hint, plus_button, section_header, settings_button, tab_item,
-    toolbar_toggle,
+    bottom_line, connect_button, empty_hint, icon_button, plus_button, section_header, tab_item,
+    vsep,
 };
 
-impl App {
+const TAB_STRIP_HEIGHT: f32 = 30.0;
 
-    pub(crate) fn tabs_bar(&mut self, ui: &mut egui::Ui) {
+impl App {
+    /// 顶栏两行：标签行 + 图标行。侧栏先于顶栏布局，所以这两行从终端左边缘开始。
+    pub(crate) fn header(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let index = self.active;
+        let has_tab = !self.tabs.is_empty();
+        let (connected, recording, alt_screen, search_open) = match self.tabs.get(index) {
+            Some(tab) => (
+                tab.session.is_some(),
+                tab.session
+                    .as_ref()
+                    .map(|session| session.is_recording())
+                    .unwrap_or(false),
+                tab.terminal.alt_screen(),
+                tab.search.open,
+            ),
+            None => (false, false, false, false),
+        };
+        let timestamps = self.settings.timestamps;
+        let enhance = self.settings.enhance;
+        let sidebar_visible = !self.settings.sidebar_hidden;
+        let composer_open = self.composer_open;
+
         let mut select = None;
         let mut close = None;
         let mut create = false;
         let mut open_settings = false;
         let mut toggle_sidebar = false;
-        let sidebar_visible = !self.settings.sidebar_hidden;
-        ui.horizontal_centered(|ui| {
-            let list_width = (ui.available_width() - 44.0).max(80.0);
-            ui.spacing_mut().item_spacing.x = 0.0;
-            egui::ScrollArea::horizontal()
-                .id_salt("session-tabs")
-                .max_width(list_width)
-                .max_height(TAB_HEIGHT)
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 0.0;
-                        for index in 0..self.tabs.len() {
-                            let active = index == self.active;
-                            let (tab_clicked, tab_close) =
-                                tab_item(ui, index, &self.tabs[index], active);
-                            if tab_close {
-                                close = Some(index);
-                            } else if tab_clicked {
-                                select = Some(index);
-                            }
+        let mut search_clicked = false;
+        let mut toggle_connect = false;
+        let mut toggle_record = false;
+        let mut toggle_timestamps = false;
+        let mut toggle_enhance = false;
+        let mut toggle_composer = false;
+        let mut clear = false;
+
+        let width = ui.available_width();
+        // 两行之间不要默认的纵向 item spacing，否则图标行会被顶到面板外裁掉。
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.allocate_ui_with_layout(
+            egui::vec2(width, TAB_HEIGHT),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let list_width = (ui.available_width() - 36.0).max(80.0);
+                    // ScrollArea 总是从可用区域顶部开始占位，不会跟随 horizontal_centered
+                    // 垂直居中；这里先按标签条高度显式居中分配，再在里面做横向滚动。
+                    let (list_rect, _) = ui.allocate_exact_size(
+                        egui::vec2(list_width, TAB_STRIP_HEIGHT),
+                        egui::Sense::hover(),
+                    );
+                    ui.scope_builder(
+                        egui::UiBuilder::new()
+                            .max_rect(list_rect)
+                            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                        |ui| {
+                            egui::ScrollArea::horizontal()
+                                .id_salt("session-tabs")
+                                .max_width(list_width)
+                                .max_height(TAB_STRIP_HEIGHT)
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 4.0;
+                                        for index in 0..self.tabs.len() {
+                                            let (tab_clicked, tab_close) = tab_item(
+                                                ui,
+                                                &self.tabs[index],
+                                                index == self.active,
+                                            );
+                                            if tab_close {
+                                                close = Some(index);
+                                            } else if tab_clicked {
+                                                select = Some(index);
+                                            }
+                                        }
+                                    });
+                                });
+                        },
+                    );
+                    if plus_button(ui) {
+                        create = true;
+                    }
+                });
+            },
+        );
+        ui.allocate_ui_with_layout(
+            egui::vec2(width, ACTIONS_HEIGHT),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    // 左：终端视图操作
+                    if icon_button(
+                        ui,
+                        Icon::Search,
+                        search_open,
+                        false,
+                        false,
+                        has_tab,
+                        "搜索终端内容（Ctrl+F）",
+                    ) {
+                        search_clicked = true;
+                    }
+                    if icon_button(
+                        ui,
+                        Icon::Clock,
+                        timestamps,
+                        false,
+                        false,
+                        has_tab,
+                        "显示时间戳",
+                    ) {
+                        toggle_timestamps = true;
+                    }
+                    if icon_button(ui, Icon::Highlight, enhance, false, false, true, "日志高亮") {
+                        toggle_enhance = true;
+                    }
+                    if icon_button(
+                        ui,
+                        Icon::Record,
+                        recording,
+                        true,
+                        recording,
+                        has_tab && connected,
+                        if recording {
+                            "停止保存日志"
+                        } else {
+                            "保存日志"
+                        },
+                    ) {
+                        toggle_record = true;
+                    }
+                    if icon_button(
+                        ui,
+                        Icon::Clear,
+                        false,
+                        false,
+                        false,
+                        has_tab && !alt_screen,
+                        "清屏（Ctrl+Shift+L）",
+                    ) {
+                        clear = true;
+                    }
+                    // 右：侧栏 / 设置 │ 输入条 / 连接
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if connect_button(ui, connected, has_tab) {
+                            toggle_connect = true;
                         }
-                        if plus_button(ui) {
-                            create = true;
+                        if icon_button(
+                            ui,
+                            Icon::Compose,
+                            composer_open,
+                            false,
+                            false,
+                            has_tab,
+                            "输入条（Alt+S）",
+                        ) {
+                            toggle_composer = true;
+                        }
+                        vsep(ui);
+                        if icon_button(ui, Icon::Settings, false, false, false, true, "设置") {
+                            open_settings = true;
+                        }
+                        if icon_button(
+                            ui,
+                            Icon::Sidebar,
+                            sidebar_visible,
+                            false,
+                            false,
+                            true,
+                            if sidebar_visible {
+                                "隐藏侧栏"
+                            } else {
+                                "显示侧栏"
+                            },
+                        ) {
+                            toggle_sidebar = true;
                         }
                     });
                 });
-            ui.with_layout(
-                egui::Layout::right_to_left(egui::Align::Center),
-                |ui| {
-                    ui.add_space(10.0);
-                    if settings_button(ui, "设置") {
-                        open_settings = true;
-                    }
-                    let label = if sidebar_visible {
-                        "隐藏侧栏"
-                    } else {
-                        "显示侧栏"
-                    };
-                    let button = egui::Button::new(
-                        RichText::new(label)
-                            .size(12.5)
-                            .color(theme::text_faint()),
-                    )
-                    .fill(egui::Color32::TRANSPARENT)
-                    .stroke(Stroke::NONE);
-                    if ui.add(button).clicked() {
-                        toggle_sidebar = true;
-                    }
-                },
-            );
-        });
+            },
+        );
         bottom_line(ui);
+
+        if let Some(index) = select {
+            self.switch_tab(index);
+        }
+        if let Some(index) = close {
+            self.close_tab(index, &ctx);
+        }
 
         if toggle_sidebar {
             self.settings.sidebar_hidden = !self.settings.sidebar_hidden;
@@ -83,121 +218,66 @@ impl App {
             self.settings_dialog
                 .open(&self.settings, &self.default_record_dir);
         }
-
-        if let Some(index) = select {
-            self.switch_tab(index);
-        }
-        if let Some(index) = close {
-            self.close_tab(index, ui.ctx());
-        }
         if create {
             let id = self.new_profile_id();
             self.dialog.open_new(&self.ports, id);
         }
-    }
+        if toggle_composer {
+            self.composer_open = !composer_open;
+            if let Some(tab) = self.tabs.get_mut(index) {
+                tab.send_focus = self.composer_open;
+                if !self.composer_open {
+                    tab.terminal.request_focus();
+                }
+            }
+            ctx.request_repaint();
+        }
 
-    pub(crate) fn toolbar(&mut self, ui: &mut egui::Ui) {
         let index = self.active;
-        let connected = self.tabs[index].session.is_some();
-        let recording = self.tabs[index]
-            .session
-            .as_ref()
-            .map(|session| session.is_recording())
-            .unwrap_or(false);
-        let timestamps = self.settings.timestamps;
-        let enhance = self.settings.enhance;
-        let alt_screen = self.tabs[index].terminal.alt_screen();
-        let mut toggle_connect = false;
-        let mut toggle_record = false;
-        let mut clear = false;
-        let mut toggle_enhance = false;
-        let mut toggle_timestamps = false;
-
-        ui.horizontal_centered(|ui| {
-            let (label, fill, stroke, color) = if connected {
-                ("断开", theme::red_tint(), theme::red_stroke(), theme::red())
-            } else {
-                ("连接", theme::accent_tint(), theme::accent_stroke(), theme::accent())
-            };
-            let button = egui::Button::new(RichText::new(label).size(12.5).color(color))
-                .fill(fill)
-                .stroke(Stroke::new(1.0_f32, stroke))
-                .corner_radius(8.0)
-                .min_size(egui::vec2(72.0, 26.0));
-            if ui.add(button).clicked() {
-                toggle_connect = true;
+        if !self.tabs.is_empty() {
+            if search_clicked {
+                let tab = &mut self.tabs[index];
+                if tab.search.open {
+                    tab.search.open = false;
+                    tab.search_focus = false;
+                    tab.search.reset();
+                    tab.terminal.request_focus();
+                } else {
+                    tab.search.open = true;
+                    tab.search_focus = true;
+                }
+                ctx.request_repaint();
             }
-
-            let record_text = if recording { "停止保存" } else { "保存日志" };
-            let record = egui::Button::new(
-                RichText::new(record_text).size(12.5).color(theme::text_dim()),
-            )
-            .fill(theme::card())
-            .stroke(Stroke::new(1.0_f32, theme::line()))
-            .corner_radius(8.0)
-            .min_size(egui::vec2(84.0, 26.0));
-            if ui.add_enabled(connected, record).clicked() {
-                toggle_record = true;
+            if toggle_timestamps {
+                self.settings.timestamps = !timestamps;
+                self.save_settings();
+                ctx.request_repaint();
             }
-
-            ui.separator();
-
-            if toolbar_toggle(ui, timestamps, "时间戳") {
-                toggle_timestamps = true;
+            if toggle_enhance {
+                self.settings.enhance = !enhance;
+                for tab in &mut self.tabs {
+                    tab.terminal.clear_galley_cache();
+                }
+                self.save_settings();
+                ctx.request_repaint();
             }
-            if toolbar_toggle(ui, enhance, "高亮") {
-                toggle_enhance = true;
+            if clear {
+                self.tabs[index].pending_text.clear();
+                self.tabs[index].terminal.clear(&ctx);
             }
-            if ui
-                .add_enabled_ui(!alt_screen, |ui| toolbar_toggle(ui, false, "清屏"))
-                .inner
-            {
-                clear = true;
+            if toggle_connect {
+                if connected {
+                    self.tabs[index].disconnect(&ctx);
+                } else {
+                    self.tabs[index].connect(&ctx);
+                }
             }
-
-            ui.with_layout(
-                egui::Layout::right_to_left(egui::Align::Center),
-                |ui| {
-                    self.tabs[index].search_controls(ui);
-                },
-            );
-        });
-        bottom_line(ui);
-
-        if clear {
-            self.tabs[index].pending_text.clear();
-            self.tabs[index].terminal.clear(ui.ctx());
-        }
-        if toggle_enhance {
-            self.settings.enhance = !enhance;
-            for tab in &mut self.tabs {
-                tab.terminal.clear_galley_cache();
+            if toggle_record {
+                let mode = self.settings.log_mode.clone();
+                let dir = self.record_dir();
+                let record_timestamps = self.settings.record_timestamps;
+                self.tabs[index].toggle_recording(&ctx, &dir, &mode, record_timestamps);
             }
-            self.save_settings();
-            ui.ctx().request_repaint();
-        }
-        if toggle_timestamps {
-            self.settings.timestamps = !timestamps;
-            self.save_settings();
-            ui.ctx().request_repaint();
-        }
-        if toggle_connect {
-            if connected {
-                self.tabs[index].disconnect(ui.ctx());
-            } else {
-                self.tabs[index].connect(ui.ctx());
-            }
-        }
-        if toggle_record {
-            let mode = self.settings.log_mode.clone();
-            let dir = self.record_dir();
-            let record_timestamps = self.settings.record_timestamps;
-            self.tabs[index].toggle_recording(
-                ui.ctx(),
-                &dir,
-                &mode,
-                record_timestamps,
-            );
         }
     }
 
@@ -212,27 +292,23 @@ impl App {
         let mut macro_send = None;
         let mut macro_loop = None;
 
-        ui.add_space(12.0);
-        let list_height = ((ui.available_height() - 104.0) / 2.0).max(100.0);
+        // 侧栏顶到窗口最上面：让“连接配置”与标签行垂直居中对齐。
+        ui.add_space(2.0);
+        let profile_max = (ui.available_height() * 0.6).max(140.0);
         if section_header(ui, "连接配置", self.profiles.len()) {
             create = true;
         }
 
         egui::ScrollArea::vertical()
             .id_salt("profile-list")
-            .max_height(list_height)
-            .auto_shrink([false, false])
+            .max_height(profile_max)
+            .auto_shrink([false, true])
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 4.0;
                 ui.add_space(2.0);
                 for profile in &self.profiles {
-                    let tab = self
-                        .tabs
-                        .iter()
-                        .find(|tab| tab.profile.id == profile.id);
-                    let connected = tab
-                        .map(|tab| tab.session.is_some())
-                        .unwrap_or(false);
+                    let tab = self.tabs.iter().find(|tab| tab.profile.id == profile.id);
+                    let connected = tab.map(|tab| tab.session.is_some()).unwrap_or(false);
                     let opened = tab.is_some();
                     let (clicked, edit_clicked, delete_clicked) =
                         profile_card(ui, profile, connected, opened);
@@ -249,13 +325,17 @@ impl App {
                 }
             });
 
+        ui.add_space(6.0);
+        ui.separator();
+        ui.add_space(2.0);
         if section_header(ui, "快捷发送", self.macros.len()) {
             macro_create = true;
         }
+        let macro_max = (ui.available_height() - 4.0).max(60.0);
         egui::ScrollArea::vertical()
             .id_salt("macro-list")
-            .max_height(list_height)
-            .auto_shrink([false, false])
+            .max_height(macro_max)
+            .auto_shrink([false, true])
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 4.0;
                 ui.add_space(2.0);
@@ -283,9 +363,7 @@ impl App {
             self.dialog.open_new(&self.ports, id);
         }
         if let Some(id) = edit {
-            if let Some(profile) =
-                self.profiles.iter().find(|item| item.id == id).cloned()
-            {
+            if let Some(profile) = self.profiles.iter().find(|item| item.id == id).cloned() {
                 self.dialog.open_edit(&profile);
             }
         }
@@ -293,9 +371,7 @@ impl App {
             self.delete_profile(&id);
         }
         if let Some(id) = open {
-            if let Some(profile) =
-                self.profiles.iter().find(|item| item.id == id).cloned()
-            {
+            if let Some(profile) = self.profiles.iter().find(|item| item.id == id).cloned() {
                 self.open_profile(profile);
             }
         }
@@ -304,9 +380,7 @@ impl App {
             self.macro_dialog.open_new(id);
         }
         if let Some(id) = macro_edit {
-            if let Some(item) =
-                self.macros.iter().find(|item| item.id == id).cloned()
-            {
+            if let Some(item) = self.macros.iter().find(|item| item.id == id).cloned() {
                 self.macro_dialog.open_edit(&item);
             }
         }
@@ -329,8 +403,8 @@ impl App {
         let tab = self.tabs.get(self.active);
         let connected = tab.map(|tab| tab.session.is_some()).unwrap_or(false);
         ui.horizontal_centered(|ui| {
-            let (rect, _) =
-                ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(6.0, 6.0), egui::Sense::hover());
             let color = if connected {
                 theme::accent()
             } else {
@@ -339,28 +413,23 @@ impl App {
             ui.painter().circle_filled(rect.center(), 3.0, color);
 
             let text = match tab {
-                Some(tab) if !tab.profile.port_name.is_empty() => format!(
-                    "{}{}",
-                    status_target(&tab.profile),
-                    if connected { "" } else { "（已断开）" }
-                ),
+                Some(tab) if !tab.profile.port_name.is_empty() => status_target(&tab.profile),
                 _ => "未连接".to_string(),
-            };
-            let text_color = if connected {
-                theme::accent()
-            } else {
-                theme::text_dim()
             };
             ui.label(
                 RichText::new(text)
-                    .size(11.5)
+                    .size(10.5)
                     .monospace()
-                    .color(text_color),
+                    .color(if connected {
+                        theme::accent()
+                    } else {
+                        theme::text_dim()
+                    }),
             );
 
             ui.label(
                 RichText::new("|")
-                    .size(11.5)
+                    .size(10.5)
                     .monospace()
                     .color(theme::muted()),
             );
@@ -369,30 +438,26 @@ impl App {
                 .map(|session| session.counters())
                 .unwrap_or((0, 0));
             ui.label(
-                RichText::new(format!(
-                    "RX {}  TX {}",
-                    format_bytes(rx),
-                    format_bytes(tx)
-                ))
-                .size(11.5)
-                .monospace()
-                .color(theme::text_faint()),
+                RichText::new(format!("RX {}  TX {}", format_bytes(rx), format_bytes(tx)))
+                    .size(10.5)
+                    .monospace()
+                    .color(theme::text_faint()),
             );
 
             if let Some(tab) = tab {
                 ui.label(
                     RichText::new("|")
-                        .size(11.5)
+                        .size(10.5)
                         .monospace()
                         .color(theme::muted()),
                 );
                 ui.label(
                     RichText::new(format!(
-                        "行数 {} / {}",
+                        "行 {} / {}",
                         tab.terminal.history_len(),
                         self.settings.max_lines
                     ))
-                    .size(11.5)
+                    .size(10.5)
                     .monospace()
                     .color(theme::text_faint()),
                 );
@@ -404,13 +469,13 @@ impl App {
                 if saving_log {
                     ui.label(
                         RichText::new("|")
-                            .size(11.5)
+                            .size(10.5)
                             .monospace()
                             .color(theme::muted()),
                     );
                     ui.label(
-                        RichText::new("● 正在保存日志...")
-                            .size(11.5)
+                        RichText::new("● 保存中")
+                            .size(10.5)
                             .monospace()
                             .color(theme::amber()),
                     );
@@ -418,40 +483,35 @@ impl App {
                 if let Some(error) = &tab.error {
                     ui.label(
                         RichText::new("|")
-                            .size(11.5)
+                            .size(10.5)
                             .monospace()
                             .color(theme::muted()),
                     );
-                    ui.label(RichText::new(error).size(11.5).color(theme::red()));
+                    ui.label(RichText::new(error).size(10.5).color(theme::red()));
                 }
             }
 
-            ui.with_layout(
-                egui::Layout::right_to_left(egui::Align::Center),
-                |ui| {
-                    ui.add_space(12.0);
-                    ui.label(
-                        RichText::new(format!("{} 个会话", self.tabs.len()))
-                            .size(11.5)
-                            .monospace()
-                            .color(theme::text_faint()),
-                    );
-                    ui.label(
-                        RichText::new("|")
-                            .size(11.5)
-                            .monospace()
-                            .color(theme::muted()),
-                    );
-                    ui.label(
-                        RichText::new(format!("内存 {:.0} MB", self.mem_mb))
-                            .size(11.5)
-                            .monospace()
-                            .color(theme::text_faint()),
-                    );
-                },
-            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_space(12.0);
+                ui.label(
+                    RichText::new(format!("{} 个会话", self.tabs.len()))
+                        .size(10.5)
+                        .monospace()
+                        .color(theme::text_faint()),
+                );
+                ui.label(
+                    RichText::new("|")
+                        .size(10.5)
+                        .monospace()
+                        .color(theme::muted()),
+                );
+                ui.label(
+                    RichText::new(format!("内存 {:.0} MB", self.mem_mb))
+                        .size(10.5)
+                        .monospace()
+                        .color(theme::text_faint()),
+                );
+            });
         });
     }
-
 }
-

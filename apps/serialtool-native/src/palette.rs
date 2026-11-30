@@ -9,6 +9,8 @@ const DARK_CURSOR: Color32 = Color32::from_rgb(0x61, 0xaf, 0xef);
 const LIGHT_BG: Color32 = Color32::from_rgb(0xfa, 0xfa, 0xfa);
 const LIGHT_FG: Color32 = Color32::from_rgb(0x38, 0x3a, 0x42);
 const LIGHT_CURSOR: Color32 = Color32::from_rgb(0x01, 0x84, 0xbc);
+const DARK_GUTTER: Color32 = Color32::from_rgb(0x18, 0x1b, 0x21);
+const LIGHT_GUTTER: Color32 = Color32::from_rgb(0xf2, 0xf3, 0xf5);
 
 /// One Dark ANSI 16 色
 const DARK_ANSI: [Color32; 16] = [
@@ -66,6 +68,15 @@ pub fn fg() -> Color32 {
     }
 }
 
+/// 时间戳列底色：比终端底略深/略浅，形成独立窄轨但不抢内容。
+pub fn gutter_bg() -> Color32 {
+    if theme::terminal_light() {
+        LIGHT_GUTTER
+    } else {
+        DARK_GUTTER
+    }
+}
+
 pub fn cursor_color() -> Color32 {
     if theme::terminal_light() {
         LIGHT_CURSOR
@@ -83,7 +94,11 @@ pub fn scrollbar_track() -> Color32 {
 pub fn scrollbar_thumb(hovered: bool) -> Color32 {
     let color = fg();
     let alpha = if theme::terminal_light() {
-        if hovered { 110 } else { 70 }
+        if hovered {
+            110
+        } else {
+            70
+        }
     } else if hovered {
         130
     } else {

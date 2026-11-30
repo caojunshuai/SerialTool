@@ -26,11 +26,14 @@ use eframe::egui;
 use crate::app::App;
 
 const MAX_FEED_BYTES: usize = 256 * 1024;
-const TAB_WIDTH: f32 = 192.0;
 const TAB_HEIGHT: f32 = 40.0;
-const TOOLBAR_HEIGHT: f32 = 36.0;
-const SENDBAR_HEIGHT: f32 = 52.0;
-const STATUS_HEIGHT: f32 = 32.0;
+const ACTIONS_HEIGHT: f32 = 32.0;
+const SENDBAR_HEIGHT: f32 = 46.0;
+const STATUS_HEIGHT: f32 = 22.0;
+
+/// Ctrl+F 搜索浮层尺寸；终端指针在浮层范围内不响应。
+pub(crate) const FIND_WIDTH: f32 = 420.0;
+pub(crate) const FIND_HEIGHT: f32 = 36.0;
 
 const SIDEBAR_DEFAULT: f32 = 304.0;
 const SIDEBAR_MIN: f32 = 260.0;
@@ -50,4 +53,3 @@ fn main() -> eframe::Result<()> {
         Box::new(|cc| Ok(Box::new(App::new(cc)))),
     )
 }
-

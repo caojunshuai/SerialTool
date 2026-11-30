@@ -19,6 +19,8 @@ pub struct SearchMatch {
 }
 
 pub struct SearchState {
+    /// 搜索浮层是否显示；关闭时同时清空匹配高亮。
+    pub open: bool,
     pub query: String,
     pub case_sensitive: bool,
     pub use_regex: bool,
@@ -40,6 +42,7 @@ impl Default for SearchState {
 impl SearchState {
     pub fn new() -> Self {
         Self {
+            open: false,
             query: String::new(),
             case_sensitive: false,
             use_regex: false,
@@ -90,9 +93,7 @@ impl SearchState {
     /// 不需要重扫剩下的历史。
     pub fn refresh_keep(&mut self, history: &HistoryBuffer) {
         self.scan_growth(history);
-        self.current = self
-            .current
-            .filter(|index| *index < self.matches.len());
+        self.current = self.current.filter(|index| *index < self.matches.len());
     }
 
     /// 增量扫描：丢掉被裁剪的匹配，只解析上次扫描之后新增的行。
@@ -101,9 +102,7 @@ impl SearchState {
         let dropped = self.matches.partition_point(|item| item.seq < first);
         if dropped > 0 {
             self.matches.drain(..dropped);
-            self.current = self
-                .current
-                .map(|index| index.saturating_sub(dropped));
+            self.current = self.current.map(|index| index.saturating_sub(dropped));
         }
 
         let Some(last) = history.last_seq() else {
@@ -133,8 +132,7 @@ impl SearchState {
             }
         };
 
-        let Some(pattern) =
-            SearchPattern::new(&self.query, self.case_sensitive, self.use_regex)
+        let Some(pattern) = SearchPattern::new(&self.query, self.case_sensitive, self.use_regex)
         else {
             self.matches.clear();
             self.current = None;
@@ -156,12 +154,8 @@ impl SearchState {
     }
 
     fn recompute(&mut self, history: &HistoryBuffer) {
-        let (matches, truncated) = find_matches(
-            history,
-            &self.query,
-            self.case_sensitive,
-            self.use_regex,
-        );
+        let (matches, truncated) =
+            find_matches(history, &self.query, self.case_sensitive, self.use_regex);
         self.matches = matches;
         self.truncated = truncated;
         self.scanned = history.last_seq();
@@ -232,7 +226,10 @@ impl SearchState {
 
 /// 编译好的搜索条件，可重复用于多行文本。
 pub enum SearchPattern {
-    Plain { query: Vec<char>, case_sensitive: bool },
+    Plain {
+        query: Vec<char>,
+        case_sensitive: bool,
+    },
     Regex(Regex),
 }
 
@@ -357,8 +354,7 @@ fn match_at(text: &str, start: usize, query: &[char], case_sensitive: bool) -> O
 
 /// 大小写不敏感时只折叠 ASCII，避免改变字节偏移。
 fn chars_equal(left: char, right: char) -> bool {
-    left == right
-        || (left.is_ascii() && right.is_ascii() && left.eq_ignore_ascii_case(&right))
+    left == right || (left.is_ascii() && right.is_ascii() && left.eq_ignore_ascii_case(&right))
 }
 
 #[cfg(test)]
@@ -466,8 +462,7 @@ mod tests {
     #[test]
     fn matches_regular_expression() {
         let history = history(&["error 404", "error 500", "warning"]);
-        let (matches, _) =
-            find_matches(&history, r"error \d{3}", false, true);
+        let (matches, _) = find_matches(&history, r"error \d{3}", false, true);
         assert_eq!(matches.len(), 2);
         assert_eq!((matches[0].start, matches[0].end), (0, 9));
         assert_eq!((matches[1].seq, matches[1].start), (1, 0));

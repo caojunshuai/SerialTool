@@ -5,6 +5,8 @@ use crate::labels::{kind_badge, profile_subtitle};
 use crate::theme;
 
 const CARD_ICON: f32 = 18.0;
+/// 悬停操作区宽度：编辑 + 1px 间隙 + 删除
+const CARD_ACTIONS_WIDTH: f32 = CARD_ICON * 2.0 + 1.0;
 
 #[derive(Clone, Copy)]
 enum CardAction {
@@ -12,11 +14,27 @@ enum CardAction {
     Delete,
 }
 
-fn card_icon_button(ui: &mut egui::Ui, action: CardAction, hint: &str) -> bool {
-    let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(CARD_ICON, CARD_ICON),
-        egui::Sense::click(),
+/// 操作区在布局里始终占位，只有悬停卡片时才画出来，避免行宽/行高跳动。
+fn card_action_rects(slot: egui::Rect) -> (egui::Rect, egui::Rect) {
+    let delete = egui::Rect::from_min_size(
+        egui::pos2(slot.right() - CARD_ICON, slot.center().y - CARD_ICON * 0.5),
+        egui::Vec2::splat(CARD_ICON),
     );
+    let edit = delete.translate(egui::vec2(-(CARD_ICON + 1.0), 0.0));
+    (edit, delete)
+}
+
+fn card_icon_button(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    id: egui::Id,
+    action: CardAction,
+    hint: &str,
+) -> bool {
+    let response = ui.interact(rect, id, egui::Sense::click());
+    if response.hovered() {
+        ui.painter().rect_filled(rect, 5.0, theme::press());
+    }
     let color = if response.hovered() {
         theme::text()
     } else {
@@ -100,6 +118,7 @@ pub(crate) fn profile_card(
     let mut open = false;
     let mut edit = false;
     let mut delete = false;
+    let mut slot = egui::Rect::NOTHING;
     let frame = egui::Frame::new()
         .fill(Color32::TRANSPARENT)
         .stroke(Stroke::NONE)
@@ -149,12 +168,12 @@ pub(crate) fn profile_card(
                     ui.with_layout(
                         egui::Layout::right_to_left(egui::Align::Center),
                         |ui| {
-                            if card_icon_button(ui, CardAction::Delete, "删除配置") {
-                                delete = true;
-                            }
-                            if card_icon_button(ui, CardAction::Edit, "编辑配置") {
-                                edit = true;
-                            }
+                            // 只占位不绘制；悬停时再在占位区里画编辑/删除。
+                            let (rect, _) = ui.allocate_exact_size(
+                                egui::vec2(CARD_ACTIONS_WIDTH, CARD_ICON),
+                                egui::Sense::hover(),
+                            );
+                            slot = rect;
                         },
                     );
                 });
@@ -195,6 +214,28 @@ pub(crate) fn profile_card(
         ),
     );
 
+    if !slot.is_negative() && ui.rect_contains_pointer(frame_response.rect) {
+        let (edit_rect, delete_rect) = card_action_rects(slot);
+        if card_icon_button(
+            ui,
+            delete_rect,
+            ui.id().with(("profile-delete", &profile.id)),
+            CardAction::Delete,
+            "删除配置",
+        ) {
+            delete = true;
+        }
+        if card_icon_button(
+            ui,
+            edit_rect,
+            ui.id().with(("profile-edit", &profile.id)),
+            CardAction::Edit,
+            "编辑配置",
+        ) {
+            edit = true;
+        }
+    }
+
     if !edit && !delete {
         let clicked = open
             || (frame_response.hovered()
@@ -213,6 +254,7 @@ pub(crate) fn macro_card(
     let mut edit = false;
     let mut delete = false;
     let mut toggle_loop = false;
+    let mut slot = egui::Rect::NOTHING;
     let frame = egui::Frame::new()
         .fill(Color32::TRANSPARENT)
         .stroke(Stroke::NONE)
@@ -253,12 +295,12 @@ pub(crate) fn macro_card(
                     ui.with_layout(
                         egui::Layout::right_to_left(egui::Align::Center),
                         |ui| {
-                            if card_icon_button(ui, CardAction::Delete, "删除命令") {
-                                delete = true;
-                            }
-                            if card_icon_button(ui, CardAction::Edit, "编辑命令") {
-                                edit = true;
-                            }
+                            // 编辑/删除只占位，悬停时再画；循环开关保持常显。
+                            let (rect, _) = ui.allocate_exact_size(
+                                egui::vec2(CARD_ACTIONS_WIDTH, CARD_ICON),
+                                egui::Sense::hover(),
+                            );
+                            slot = rect;
                             if item.loop_ms.is_some()
                                 && ui
                                     .add(
@@ -333,6 +375,28 @@ pub(crate) fn macro_card(
             egui::StrokeKind::Inside,
         ),
     );
+
+    if !slot.is_negative() && ui.rect_contains_pointer(frame_response.rect) {
+        let (edit_rect, delete_rect) = card_action_rects(slot);
+        if card_icon_button(
+            ui,
+            delete_rect,
+            ui.id().with(("macro-delete", &item.id)),
+            CardAction::Delete,
+            "删除命令",
+        ) {
+            delete = true;
+        }
+        if card_icon_button(
+            ui,
+            edit_rect,
+            ui.id().with(("macro-edit", &item.id)),
+            CardAction::Edit,
+            "编辑命令",
+        ) {
+            edit = true;
+        }
+    }
 
     if !edit && !delete && !toggle_loop {
         let clicked = send

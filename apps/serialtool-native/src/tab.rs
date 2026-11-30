@@ -11,6 +11,7 @@ use crate::labels::shell_label;
 use crate::search;
 use crate::terminal;
 use crate::theme;
+use crate::views::icons::{self, Icon};
 use crate::views::widgets::search_button;
 use crate::MAX_FEED_BYTES;
 
@@ -38,7 +39,6 @@ impl AppendMode {
         }
     }
 }
-
 
 /// 一个会话标签：连接配置、终端、串口会话与搜索状态都相互独立。
 pub(crate) struct Tab {
@@ -116,8 +116,10 @@ impl Tab {
         } else {
             "\r\n"
         };
-        self.terminal
-            .feed(ctx, format!("{prefix}\x1b[{color}m{text}\x1b[0m\r\n").as_bytes());
+        self.terminal.feed(
+            ctx,
+            format!("{prefix}\x1b[{color}m{text}\x1b[0m\r\n").as_bytes(),
+        );
     }
 
     pub(crate) fn connect(&mut self, ctx: &egui::Context) {
@@ -129,37 +131,31 @@ impl Tab {
         let waker: SessionWaker = Arc::new(move || waker_ctx.request_repaint());
         let kind = self.profile.kind.as_str();
         let result: Result<(SessionBackend, String), String> = match kind {
-            "shell" => LocalShell::open(self.id, &self.profile, Some(waker)).map(
-                |session| {
-                    (
-                        SessionBackend::Pty(session),
-                        format!("· 已打开 {}", shell_label(&self.profile)),
-                    )
-                },
-            ),
-            "ssh" => SshSession::open(self.id, &self.profile, Some(waker)).map(
-                |session| {
-                    (
-                        SessionBackend::Ssh(session),
-                        format!("· 已连接 SSH {}", self.profile.port_name),
-                    )
-                },
-            ),
+            "shell" => LocalShell::open(self.id, &self.profile, Some(waker)).map(|session| {
+                (
+                    SessionBackend::Pty(session),
+                    format!("· 已打开 {}", shell_label(&self.profile)),
+                )
+            }),
+            "ssh" => SshSession::open(self.id, &self.profile, Some(waker)).map(|session| {
+                (
+                    SessionBackend::Ssh(session),
+                    format!("· 已连接 SSH {}", self.profile.port_name),
+                )
+            }),
             _ => {
                 if self.profile.port_name.is_empty() {
                     return;
                 }
-                Session::open_with_waker(self.id, &self.profile, Some(waker)).map(
-                    |session| {
-                        (
-                            SessionBackend::Serial(Box::new(session)),
-                            format!(
-                                "· 已连接 {} @ {} 波特",
-                                self.profile.port_name, self.profile.baud_rate
-                            ),
-                        )
-                    },
-                )
+                Session::open_with_waker(self.id, &self.profile, Some(waker)).map(|session| {
+                    (
+                        SessionBackend::Serial(Box::new(session)),
+                        format!(
+                            "· 已连接 {} @ {} 波特",
+                            self.profile.port_name, self.profile.baud_rate
+                        ),
+                    )
+                })
             }
         };
         match result {
@@ -350,6 +346,7 @@ impl Tab {
 
     pub(crate) fn handle_search_keys(&mut self, ctx: &egui::Context, pressed: bool) {
         if pressed {
+            self.search.open = true;
             self.search_focus = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::IMEAllowed(true));
             ctx.request_repaint();
@@ -384,21 +381,53 @@ impl Tab {
     pub(crate) fn send_bar(&mut self, ui: &mut egui::Ui) {
         let connected = self.session.is_some();
         ui.horizontal_centered(|ui| {
-            let input_width = (ui.available_width() - 276.0).max(180.0);
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.label(
+                RichText::new("›")
+                    .size(17.0)
+                    .monospace()
+                    .color(if connected {
+                        theme::accent()
+                    } else {
+                        theme::muted()
+                    }),
+            );
+
+            let input_width = (ui.available_width() - 266.0).max(160.0);
+            let (field_rect, _) =
+                ui.allocate_exact_size(egui::vec2(input_width, 30.0), egui::Sense::hover());
+            ui.painter().rect_filled(field_rect, 7.0, theme::field());
+            ui.painter().rect_stroke(
+                field_rect,
+                7.0,
+                egui::Stroke::new(1.0_f32, theme::line()),
+                egui::StrokeKind::Inside,
+            );
             let hint = RichText::new(if connected {
-                "输入数据…"
+                "输入数据，Enter 发送"
             } else {
                 "连接已关闭"
             })
             .color(theme::text_faint());
-            let response = ui.add_sized(
-                [input_width, 32.0],
+            let inner = field_rect.shrink2(egui::vec2(9.0, 0.0));
+            let response = ui.put(
+                inner,
                 egui::TextEdit::singleline(&mut self.send_text)
+                    .id_salt(("send-input", self.id))
+                    .frame(false)
                     .font(egui::TextStyle::Monospace)
                     .vertical_align(egui::Align::Center)
                     .hint_text_font(FontId::new(12.0, egui::FontFamily::Monospace))
                     .hint_text(hint),
             );
+            if response.has_focus() {
+                ui.painter().rect_stroke(
+                    field_rect,
+                    7.0,
+                    egui::Stroke::new(1.0_f32, theme::accent_stroke()),
+                    egui::StrokeKind::Inside,
+                );
+            }
             if std::mem::take(&mut self.send_focus) {
                 response.request_focus();
             }
@@ -427,20 +456,11 @@ impl Tab {
                 }
             }
 
-            egui::ComboBox::from_id_salt("send-format")
-                .width(76.0)
-                .selected_text(match self.send_format {
-                    SendFormat::Text => "文本",
-                    SendFormat::Hex => "HEX",
-                })
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.send_format, SendFormat::Text, "文本");
-                    ui.selectable_value(&mut self.send_format, SendFormat::Hex, "HEX");
-                });
+            self.send_format_control(ui);
 
             ui.add_enabled_ui(self.send_format == SendFormat::Text, |ui| {
-                egui::ComboBox::from_id_salt("send-append")
-                    .width(96.0)
+                egui::ComboBox::from_id_salt(("send-append", self.id))
+                    .width(68.0)
                     .selected_text(self.send_append.label())
                     .show_ui(ui, |ui| {
                         for mode in [
@@ -455,71 +475,143 @@ impl Tab {
             });
 
             let can_send = connected && !self.send_text.trim().is_empty();
-            let button = egui::Button::new(
-                RichText::new("发送").size(13.0).color(theme::accent_fg()),
-            )
-            .fill(theme::accent())
-            .corner_radius(8.0)
-            .min_size(egui::vec2(78.0, 32.0));
+            let button =
+                egui::Button::new(RichText::new("发送").size(12.5).color(theme::accent_fg()))
+                    .fill(theme::accent())
+                    .corner_radius(7.0)
+                    .min_size(egui::vec2(72.0, 30.0));
             if ui.add_enabled(can_send, button).clicked() {
                 self.send_current();
             }
         });
     }
 
-    pub(crate) fn search_controls(&mut self, ui: &mut egui::Ui) {
+    fn send_format_control(&mut self, ui: &mut egui::Ui) {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(80.0, 28.0), egui::Sense::hover());
+        let painter = ui.painter();
+        painter.rect_filled(rect, 7.0, theme::card());
+        painter.rect_stroke(
+            rect,
+            7.0,
+            egui::Stroke::new(1.0_f32, theme::line_soft()),
+            egui::StrokeKind::Inside,
+        );
+        for (index, mode) in [SendFormat::Text, SendFormat::Hex].into_iter().enumerate() {
+            let item = egui::Rect::from_min_size(
+                egui::pos2(rect.left() + 2.0 + index as f32 * 39.0, rect.top() + 2.0),
+                egui::vec2(37.0, 24.0),
+            );
+            let response = ui.interact(
+                item,
+                ui.id().with(("send-format", index)),
+                egui::Sense::click(),
+            );
+            let on = self.send_format == mode;
+            if on {
+                ui.painter().rect_filled(item, 5.0, theme::elevated());
+            } else if response.hovered() {
+                ui.painter().rect_filled(item, 5.0, theme::hover());
+            }
+            ui.painter().text(
+                item.center(),
+                egui::Align2::CENTER_CENTER,
+                match mode {
+                    SendFormat::Text => "文本",
+                    SendFormat::Hex => "HEX",
+                },
+                FontId::new(11.0, egui::FontFamily::Proportional),
+                if on {
+                    theme::text()
+                } else {
+                    theme::text_faint()
+                },
+            );
+            if response.clicked() {
+                self.send_format = mode;
+            }
+        }
+    }
+
+    /// Ctrl+F 浮层：位置由调用方按终端区域计算，终端指针在 rect 内不响应。
+    pub(crate) fn search_overlay(&mut self, ctx: &egui::Context, rect: egui::Rect) {
+        if !self.search.open {
+            return;
+        }
+        egui::Area::new(egui::Id::new(("find-panel", self.id)))
+            .order(egui::Order::Middle)
+            .fixed_pos(rect.min)
+            .show(ctx, |ui| {
+                let frame = egui::Frame::new()
+                    .fill(theme::elevated())
+                    .stroke(egui::Stroke::new(1.0_f32, theme::line()))
+                    .corner_radius(8.0)
+                    .shadow(egui::epaint::Shadow {
+                        offset: [0, 8],
+                        blur: 26,
+                        spread: 0,
+                        color: egui::Color32::from_black_alpha(90),
+                    })
+                    .inner_margin(egui::Margin::symmetric(6, 4));
+                frame.show(ui, |ui| {
+                    ui.set_width((rect.width() - 12.0).max(120.0));
+                    ui.horizontal_centered(|ui| {
+                        self.search_row(ui, rect);
+                    });
+                });
+            });
+    }
+
+    fn search_row(&mut self, ui: &mut egui::Ui, panel: egui::Rect) {
         ui.spacing_mut().item_spacing.x = 4.0;
+        let (icon_rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+        icons::paint(ui.painter(), Icon::Search, icon_rect, theme::text_faint());
 
-        if search_button(ui, "×", false, "清空搜索").clicked() {
-            self.search.reset();
-        }
-        if search_button(ui, "↓", false, "下一处").clicked() {
-            self.step_search(ui.ctx(), false);
-        }
-        if search_button(ui, "↑", false, "上一处").clicked() {
-            self.step_search(ui.ctx(), true);
-        }
-
-        if search_button(ui, ".*", self.search.use_regex, "正则表达式").clicked()
-        {
-            self.search.use_regex = !self.search.use_regex;
-            self.search.mark_changed();
-        }
-        if search_button(
-            ui,
-            "Aa",
-            self.search.case_sensitive,
-            "区分大小写",
-        )
-        .clicked()
-        {
-            self.search.case_sensitive = !self.search.case_sensitive;
-            self.search.mark_changed();
-        }
-
+        let input_width = (panel.width() - 220.0).max(120.0);
         let response = ui.add_sized(
-            [200.0, 28.0],
+            [input_width, 28.0],
             egui::TextEdit::singleline(&mut self.search.query)
-                .id_salt("tab-search-input")
+                .id_salt(("tab-search-input", self.id))
+                .frame(false)
                 .font(egui::TextStyle::Monospace)
                 .vertical_align(egui::Align::Center)
                 .hint_text_font(FontId::new(12.0, egui::FontFamily::Monospace))
-                .hint_text(
-                    RichText::new("搜索终端内容…").color(theme::text_faint()),
-                ),
+                .hint_text(RichText::new("搜索终端内容…").color(theme::text_faint())),
         );
+
         let count = self.search.count_text();
-        let (count_rect, _) =
-            ui.allocate_exact_size(egui::vec2(68.0, 24.0), egui::Sense::hover());
+        let (count_rect, _) = ui.allocate_exact_size(egui::vec2(44.0, 22.0), egui::Sense::hover());
         if !count.is_empty() {
             ui.painter().text(
                 count_rect.center(),
                 egui::Align2::CENTER_CENTER,
                 count,
-                FontId::new(11.5, egui::FontFamily::Monospace),
+                FontId::new(10.5, egui::FontFamily::Monospace),
                 theme::text_faint(),
             );
         }
+
+        if search_button(ui, "Aa", self.search.case_sensitive, "区分大小写").clicked() {
+            self.search.case_sensitive = !self.search.case_sensitive;
+            self.search.mark_changed();
+        }
+        if search_button(ui, ".*", self.search.use_regex, "正则表达式").clicked() {
+            self.search.use_regex = !self.search.use_regex;
+            self.search.mark_changed();
+        }
+        if search_button(ui, "↑", false, "上一处").clicked() {
+            self.step_search(ui.ctx(), true);
+        }
+        if search_button(ui, "↓", false, "下一处").clicked() {
+            self.step_search(ui.ctx(), false);
+        }
+        if search_button(ui, "×", false, "关闭搜索").clicked() {
+            self.search.open = false;
+            self.search_focus = false;
+            self.search.reset();
+            self.terminal.request_focus();
+            return;
+        }
+
         if std::mem::take(&mut self.search_focus) {
             response.request_focus();
         }
@@ -537,32 +629,29 @@ impl Tab {
                 .iter()
                 .any(|event| matches!(event, egui::Event::Ime(_)))
         });
-        let search_rect = ui.min_rect().expand(2.0);
         let pressed_outside = ui.input(|input| {
             input.pointer.any_pressed()
                 && input
                     .pointer
                     .latest_pos()
-                    .is_none_or(|pos| !search_rect.contains(pos))
+                    .is_none_or(|pos| !panel.contains(pos))
         });
         if response.has_focus() {
-            let escape =
-                !composing && ui.input(|input| input.key_pressed(egui::Key::Escape));
+            let escape = !composing && ui.input(|input| input.key_pressed(egui::Key::Escape));
             if escape {
                 ui.input_mut(|input| {
                     input.consume_key(egui::Modifiers::NONE, egui::Key::Escape);
                 });
+                self.search.open = false;
+                self.search_focus = false;
+                self.search.reset();
                 response.surrender_focus();
                 self.terminal.request_focus();
             } else if pressed_outside {
                 response.surrender_focus();
             } else {
-                let (enter, shift) = ui.input(|input| {
-                    (
-                        input.key_pressed(egui::Key::Enter),
-                        input.modifiers.shift,
-                    )
-                });
+                let (enter, shift) =
+                    ui.input(|input| (input.key_pressed(egui::Key::Enter), input.modifiers.shift));
                 if enter && !composing {
                     response.request_focus();
                     if self.search.needs_refresh() {
@@ -575,4 +664,3 @@ impl Tab {
         }
     }
 }
-

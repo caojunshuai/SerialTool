@@ -1,88 +1,93 @@
-use eframe::egui::{self, Color32, FontId, RichText, Stroke};
+use eframe::egui::{self, Color32, FontFamily, FontId, RichText, Stroke, Vec2};
 
 use crate::tab::Tab;
 use crate::theme;
-use crate::{TAB_HEIGHT, TAB_WIDTH};
+use crate::views::icons::{self, Icon};
 
-pub(crate) fn tab_item(
-    ui: &mut egui::Ui,
-    index: usize,
-    tab: &Tab,
-    active: bool,
-) -> (bool, bool) {
-    let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(TAB_WIDTH, TAB_HEIGHT),
-        egui::Sense::click(),
-    );
+const TAB_CHIP_HEIGHT: f32 = 30.0;
+const ICON_BUTTON: f32 = 28.0;
+
+pub(crate) fn tab_item(ui: &mut egui::Ui, tab: &Tab, active: bool) -> (bool, bool) {
+    let title = tab.title();
+    let font = FontId::new(12.5, FontFamily::Proportional);
+    let text_width = ui.ctx().fonts(|fonts| {
+        fonts
+            .layout_no_wrap(title.to_owned(), font.clone(), Color32::PLACEHOLDER)
+            .size()
+            .x
+    });
+    let width = (text_width + 56.0).clamp(78.0, 190.0);
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(width, TAB_CHIP_HEIGHT), egui::Sense::click());
     let painter = ui.painter();
-    let top_round = egui::CornerRadius {
-        nw: 8,
-        ne: 8,
-        sw: 0,
-        se: 0,
+    let hovered = response.hovered();
+    let fill = if active {
+        theme::elevated()
+    } else if hovered {
+        theme::hover()
+    } else {
+        Color32::TRANSPARENT
     };
-    if active {
-        painter.rect_filled(rect, top_round, theme::elevated());
-    } else if response.hovered() {
-        painter.rect_filled(rect, top_round, theme::hover());
+    if fill != Color32::TRANSPARENT {
+        painter.rect_filled(rect, 7.0, fill);
     }
-    painter.vline(
-        rect.right() - 0.5,
-        rect.y_range(),
-        Stroke::new(1.0_f32, theme::line()),
-    );
+    if active {
+        painter.rect_stroke(
+            rect,
+            7.0,
+            Stroke::new(1.0_f32, theme::line()),
+            egui::StrokeKind::Inside,
+        );
+    }
 
-    let dot = egui::Rect::from_center_size(
-        egui::pos2(rect.left() + 16.0, rect.center().y),
-        egui::vec2(7.0, 7.0),
-    );
     let dot_color = if tab.session.is_some() {
-        if active {
-            theme::sky()
-        } else {
-            theme::accent()
-        }
+        theme::accent()
     } else {
         theme::muted()
     };
-    painter.circle_filled(dot.center(), 3.5, dot_color);
-
-    let text = format!("{}. {}", index + 1, tab.title());
-    let clip = egui::Rect::from_min_max(
-        egui::pos2(rect.left() + 30.0, rect.top()),
-        egui::pos2(rect.right() - 30.0, rect.bottom()),
-    );
-    painter.with_clip_rect(clip).text(
-        egui::pos2(rect.left() + 30.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        text,
-        FontId::monospace(12.5),
-        if active {
-            theme::text()
-        } else {
-            theme::text_faint()
-        },
+    painter.circle_filled(
+        egui::pos2(rect.left() + 14.0, rect.center().y),
+        3.0,
+        dot_color,
     );
 
     let close_rect = egui::Rect::from_center_size(
-        egui::pos2(rect.right() - 18.0, rect.center().y),
-        egui::vec2(22.0, 22.0),
+        egui::pos2(rect.right() - 17.0, rect.center().y),
+        egui::vec2(16.0, 16.0),
     );
     let close = ui.interact(
         close_rect,
         ui.id().with(("tab-close", tab.id)),
         egui::Sense::click(),
     );
+    let show_close = active || hovered || close.hovered();
+    let text_clip = egui::Rect::from_min_max(
+        egui::pos2(rect.left() + 24.0, rect.top()),
+        egui::pos2(close_rect.left() - 5.0, rect.bottom()),
+    );
+    painter.with_clip_rect(text_clip).text(
+        egui::pos2(rect.left() + 24.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        title,
+        font,
+        if active {
+            theme::text()
+        } else if hovered {
+            theme::text_dim()
+        } else {
+            theme::text_faint()
+        },
+    );
+
     if close.hovered() {
-        ui.painter()
-            .rect_filled(close_rect, 5.0, theme::hover_strong());
+        painter.rect_filled(close_rect, 4.0, theme::press());
     }
-    if active || response.hovered() || close.hovered() {
-        ui.painter().text(
+    if show_close {
+        painter.text(
             close_rect.center(),
             egui::Align2::CENTER_CENTER,
             "×",
-            FontId::proportional(14.5),
+            FontId::new(13.5, FontFamily::Proportional),
             if close.hovered() {
                 theme::red()
             } else {
@@ -93,36 +98,131 @@ pub(crate) fn tab_item(
     if close.clicked() {
         return (false, true);
     }
-    if active {
-        ui.painter().rect_filled(
-            egui::Rect::from_min_max(
-                egui::pos2(rect.left(), rect.bottom() - 2.5),
-                rect.max,
-            ),
-            0.0,
-            theme::sky(),
-        );
-    }
     (response.clicked(), false)
 }
 
 pub(crate) fn plus_button(ui: &mut egui::Ui) -> bool {
-    let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(44.0, TAB_HEIGHT),
-        egui::Sense::click(),
-    );
-    let button = rect.shrink(5.0);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::click());
     if response.hovered() {
-        ui.painter().rect_filled(button, 6.0, theme::hover());
+        ui.painter().rect_filled(rect, 6.0, theme::hover());
     }
     ui.painter().text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
         "+",
-        FontId::proportional(17.0),
+        FontId::new(17.0, FontFamily::Proportional),
         theme::text_faint(),
     );
     response.clicked()
+}
+
+pub(crate) fn icon_button(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    active: bool,
+    amber: bool,
+    dot: bool,
+    enabled: bool,
+    hint: &str,
+) -> bool {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(ICON_BUTTON), egui::Sense::click());
+    let hovered = response.hovered() && enabled;
+    let fill = if active {
+        if amber {
+            theme::amber_tint()
+        } else {
+            theme::accent_tint()
+        }
+    } else if hovered {
+        theme::hover()
+    } else {
+        Color32::TRANSPARENT
+    };
+    if fill != Color32::TRANSPARENT {
+        ui.painter().rect_filled(rect, 6.0, fill);
+    }
+    let color = if !enabled {
+        theme::muted().gamma_multiply(0.45)
+    } else if active {
+        if amber {
+            theme::amber()
+        } else {
+            theme::accent()
+        }
+    } else if hovered {
+        theme::text()
+    } else {
+        theme::text_faint()
+    };
+    icons::paint(ui.painter(), icon, icons::icon_rect(rect.center()), color);
+    if dot {
+        ui.painter().circle_filled(
+            egui::pos2(rect.right() - 7.0, rect.bottom() - 7.0),
+            2.0,
+            theme::amber(),
+        );
+    }
+    let response = response.on_hover_text(hint);
+    enabled && response.clicked()
+}
+
+pub(crate) fn connect_button(ui: &mut egui::Ui, connected: bool, enabled: bool) -> bool {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(74.0, 28.0), egui::Sense::click());
+    let (fill, stroke, color) = if connected {
+        (theme::red_tint(), theme::red_stroke(), theme::red())
+    } else {
+        (
+            theme::accent_tint(),
+            theme::accent_stroke(),
+            theme::accent(),
+        )
+    };
+    let (fill, stroke, color) = if enabled {
+        (fill, stroke, color)
+    } else {
+        (
+            fill.gamma_multiply(0.5),
+            stroke.gamma_multiply(0.5),
+            color.gamma_multiply(0.45),
+        )
+    };
+    let painter = ui.painter();
+    painter.rect_filled(rect, 7.0, fill);
+    painter.rect_stroke(
+        rect,
+        7.0,
+        Stroke::new(1.0_f32, stroke),
+        egui::StrokeKind::Inside,
+    );
+    if response.hovered() && enabled {
+        painter.rect_filled(rect, 7.0, theme::hover());
+    }
+    let icon_center = egui::pos2(rect.left() + 17.0, rect.center().y);
+    icons::paint(
+        painter,
+        Icon::Power,
+        egui::Rect::from_center_size(icon_center, egui::vec2(14.0, 14.0)),
+        color,
+    );
+    painter.text(
+        egui::pos2(rect.left() + 29.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        if connected { "断开" } else { "连接" },
+        FontId::new(12.0, FontFamily::Proportional),
+        color,
+    );
+    let hint = if connected { "断开连接" } else { "连接" };
+    let response = response.on_hover_text(hint);
+    enabled && response.clicked()
+}
+
+pub(crate) fn vsep(ui: &mut egui::Ui) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(11.0, 16.0), egui::Sense::hover());
+    ui.painter().vline(
+        rect.center().x,
+        rect.y_range(),
+        Stroke::new(1.0_f32, theme::line()),
+    );
 }
 
 pub(crate) fn section_header(ui: &mut egui::Ui, title: &str, count: usize) -> bool {
@@ -133,11 +233,7 @@ pub(crate) fn section_header(ui: &mut egui::Ui, title: &str, count: usize) -> bo
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
             ui.add_space(14.0);
-            ui.label(
-                RichText::new(title)
-                    .size(13.0)
-                    .color(theme::text_dim()),
-            );
+            ui.label(RichText::new(title).size(13.0).color(theme::text_dim()));
             let pill = egui::Frame::new()
                 .fill(theme::card())
                 .corner_radius(5.0)
@@ -150,56 +246,25 @@ pub(crate) fn section_header(ui: &mut egui::Ui, title: &str, count: usize) -> bo
                         .color(theme::text_faint()),
                 );
             });
-            ui.with_layout(
-                egui::Layout::right_to_left(egui::Align::Center),
-                |ui| {
-                    ui.add_space(10.0);
-                    let text = RichText::new("+").size(16.0).color(theme::text_faint());
-                    if ui
-                        .add(
-                            egui::Button::new(text)
-                                .fill(Color32::TRANSPARENT)
-                                .stroke(Stroke::NONE)
-                                .min_size(egui::vec2(26.0, 26.0)),
-                        )
-                        .on_hover_text("新增")
-                        .clicked()
-                    {
-                        add = true;
-                    }
-                },
-            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_space(10.0);
+                let text = RichText::new("+").size(16.0).color(theme::text_faint());
+                if ui
+                    .add(
+                        egui::Button::new(text)
+                            .fill(Color32::TRANSPARENT)
+                            .stroke(Stroke::NONE)
+                            .min_size(egui::vec2(26.0, 26.0)),
+                    )
+                    .on_hover_text("新增")
+                    .clicked()
+                {
+                    add = true;
+                }
+            });
         },
     );
     add
-}
-
-pub(crate) fn settings_button(ui: &mut egui::Ui, hint: &str) -> bool {
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::click());
-    if response.hovered() {
-        ui.painter().rect_filled(rect, 6.0, theme::hover());
-    }
-    let color = if response.hovered() {
-        theme::text()
-    } else {
-        theme::text_faint()
-    };
-    let stroke = Stroke::new(1.4_f32, color);
-    let center = rect.center();
-    for (index, knob) in [-3.4_f32, 2.6, -0.6].into_iter().enumerate() {
-        let y = center.y - 4.4 + index as f32 * 4.4;
-        ui.painter().line_segment(
-            [
-                egui::pos2(center.x - 6.0, y),
-                egui::pos2(center.x + 6.0, y),
-            ],
-            stroke,
-        );
-        ui.painter()
-            .circle_filled(egui::pos2(center.x + knob, y), 1.9, color);
-    }
-    response.on_hover_text(hint).clicked()
 }
 
 pub(crate) fn empty_hint(ui: &mut egui::Ui, text: &str) {
@@ -215,8 +280,7 @@ pub(crate) fn search_button(
     active: bool,
     hint: &str,
 ) -> egui::Response {
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::click());
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::click());
     let fill = if active {
         theme::accent_tint()
     } else if response.hovered() {
@@ -225,7 +289,7 @@ pub(crate) fn search_button(
         Color32::TRANSPARENT
     };
     if fill != Color32::TRANSPARENT {
-        ui.painter().rect_filled(rect, 6.0, fill);
+        ui.painter().rect_filled(rect, 5.0, fill);
     }
     let color = if active {
         theme::accent()
@@ -236,34 +300,19 @@ pub(crate) fn search_button(
         rect.center(),
         egui::Align2::CENTER_CENTER,
         symbol,
-        FontId::new(12.5, egui::FontFamily::Proportional),
+        FontId::new(12.0, FontFamily::Proportional),
         color,
     );
     response.on_hover_text(hint)
 }
 
-pub(crate) fn toolbar_toggle(ui: &mut egui::Ui, on: bool, label: &str) -> bool {
-    let text = RichText::new(label)
-        .size(12.5)
-        .color(if on { theme::accent() } else { theme::text_faint() });
-    let fill = if on {
-        theme::accent_tint()
-    } else {
-        Color32::TRANSPARENT
-    };
-    ui.add(
-        egui::Button::new(text)
-            .fill(fill)
-            .stroke(Stroke::NONE)
-            .corner_radius(4.0),
-    )
-    .clicked()
-}
-
 pub(crate) fn top_line(ui: &egui::Ui) {
     let rect = ui.max_rect();
-    ui.painter()
-        .hline(rect.x_range(), rect.top() + 0.5, Stroke::new(1.0_f32, theme::line()));
+    ui.painter().hline(
+        rect.x_range(),
+        rect.top() + 0.5,
+        Stroke::new(1.0_f32, theme::line()),
+    );
 }
 
 pub(crate) fn bottom_line(ui: &egui::Ui) {
@@ -274,4 +323,3 @@ pub(crate) fn bottom_line(ui: &egui::Ui) {
         Stroke::new(1.0_f32, theme::line()),
     );
 }
-

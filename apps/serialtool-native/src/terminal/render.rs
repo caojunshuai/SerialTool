@@ -15,7 +15,7 @@ use eframe::egui::{
 
 use crate::highlight::{Highlighter, Span};
 use crate::history::{HistoryBuffer, LineView, Style};
-use crate::palette::{ansi_color, bg, cursor_color, fg};
+use crate::palette::{ansi_color, bg, cursor_color, fg, gutter_bg};
 use crate::search::{SearchMatch, SearchPattern};
 use crate::selection::HistorySelection;
 use crate::stamp;
@@ -851,7 +851,7 @@ impl TerminalView {
             return;
         }
         let painter = ui.painter_at(gutter);
-        painter.rect_filled(gutter, 0.0, bg());
+        painter.rect_filled(gutter, 0.0, gutter_bg());
         let metrics = self.renderer.metrics.as_ref().unwrap();
         let font = metrics.stamp_font.clone();
         let x = gutter.right() - 6.0;

@@ -4,8 +4,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use eframe::egui::{
-    self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId,
-    Stroke, TextStyle,
+    self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Stroke, TextStyle,
 };
 use fontdb::{Database, FaceInfo, Source, Style};
 
@@ -35,8 +34,7 @@ static CURRENT: AtomicU8 = AtomicU8::new(0);
 static TERMINAL_FONT: Mutex<String> = Mutex::new(String::new());
 static FONT_DB: OnceLock<Database> = OnceLock::new();
 
-const MAPLE_REGULAR: &[u8] =
-    include_bytes!("../assets/fonts/MapleMonoNormal-NF-CN-Regular.ttf");
+const MAPLE_REGULAR: &[u8] = include_bytes!("../assets/fonts/MapleMonoNormal-NF-CN-Regular.ttf");
 
 /// 终端字体：空字符串 = 内置字体，其他为系统字体族名。
 pub fn set_terminal_font(value: &str) {
@@ -94,6 +92,15 @@ pub fn elevated() -> Color32 {
         Color32::from_rgb(0xff, 0xff, 0xff)
     } else {
         Color32::from_rgb(0x2c, 0x31, 0x3a)
+    }
+}
+
+/// 发送输入框底色：比面板略深/略浅，和终端底色区分。
+pub fn field() -> Color32 {
+    if light_ui() {
+        Color32::WHITE
+    } else {
+        Color32::from_rgb(0x1c, 0x20, 0x26)
     }
 }
 
@@ -233,6 +240,14 @@ pub fn accent_tint() -> Color32 {
     }
 }
 
+pub fn amber_tint() -> Color32 {
+    if light_ui() {
+        Color32::from_rgba_unmultiplied(193, 132, 1, 22)
+    } else {
+        Color32::from_rgba_premultiplied(0x28, 0x21, 0x0b, 22)
+    }
+}
+
 pub fn accent_stroke() -> Color32 {
     if light_ui() {
         Color32::from_rgba_unmultiplied(47, 125, 66, 90)
@@ -360,10 +375,19 @@ pub fn apply(ctx: &egui::Context) {
     style.spacing.interact_size.y = 28.0;
     style.spacing.menu_margin = egui::Margin::same(8);
     style.text_styles = [
-        (TextStyle::Heading, FontId::new(18.0, FontFamily::Proportional)),
+        (
+            TextStyle::Heading,
+            FontId::new(18.0, FontFamily::Proportional),
+        ),
         (TextStyle::Body, FontId::new(14.0, FontFamily::Proportional)),
-        (TextStyle::Button, FontId::new(13.0, FontFamily::Proportional)),
-        (TextStyle::Small, FontId::new(11.5, FontFamily::Proportional)),
+        (
+            TextStyle::Button,
+            FontId::new(13.0, FontFamily::Proportional),
+        ),
+        (
+            TextStyle::Small,
+            FontId::new(11.5, FontFamily::Proportional),
+        ),
         (TextStyle::Monospace, FontId::monospace(13.0)),
     ]
     .into();
@@ -489,7 +513,9 @@ mod tests {
         let names = system_fonts();
         assert!(!names.is_empty(), "未读到系统字体");
         assert!(
-            names.iter().any(|name| name.eq_ignore_ascii_case("Consolas")),
+            names
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case("Consolas")),
             "未找到 Consolas"
         );
     }
