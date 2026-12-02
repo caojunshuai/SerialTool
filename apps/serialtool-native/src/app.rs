@@ -635,7 +635,7 @@ impl App {
     }
 }
 
-/// 旧版字体取值：maple 为内置字体，system 为 Consolas
+/// 旧版字体取值：maple 映射为系统默认，system 映射为 Consolas
 fn normalize_font_family(value: &mut String) {
     match value.as_str() {
         "maple" => value.clear(),

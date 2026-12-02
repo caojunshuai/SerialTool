@@ -10,6 +10,7 @@ arboard = "3"
 chrono = "0.4"
 fancy-regex = "0.16"
 fontdb = { version = "0.24", default-features = false, features = ["std", "fs"] }
+memmap2 = "0.9"
 serial-core = { path = "../../crates/serial-core" }
 shell-core = { path = "../../crates/shell-core" }
 unicode-width = "0.2"

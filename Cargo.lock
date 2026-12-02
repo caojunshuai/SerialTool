@@ -3275,6 +3275,7 @@ dependencies = [
  "eframe",
  "fancy-regex",
  "fontdb",
+ "memmap2",
  "rfd",
  "serial-core",
  "shell-core",

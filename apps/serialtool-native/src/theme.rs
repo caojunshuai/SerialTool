@@ -34,11 +34,16 @@ static CURRENT: AtomicU8 = AtomicU8::new(0);
 static TERMINAL_FONT: Mutex<String> = Mutex::new(String::new());
 static FONT_DB: OnceLock<Database> = OnceLock::new();
 
-const MAPLE_REGULAR: &[u8] = include_bytes!("../assets/fonts/MapleMonoNormal-NF-CN-Regular.ttf");
 const SYMBOL_FONT: &str = "term_symbol";
 const SYMBOL_FAMILY: &str = "Segoe UI Symbol";
+const UI_FONT: &str = "ui_font";
 
-/// 终端字体：空字符串 = 内置字体，其他为系统字体族名。
+/// 界面中文字体，同时作为终端缺字回落。
+const UI_FAMILIES: &[&str] = &["Microsoft YaHei", "Microsoft YaHei UI", "SimSun"];
+/// 终端西文默认字体。
+const TERMINAL_FAMILIES: &[&str] = &["Consolas", "Cascadia Mono", "Courier New"];
+
+/// 终端字体：空字符串 = 系统默认，其他为系统字体族名。
 pub fn set_terminal_font(value: &str) {
     let mut slot = TERMINAL_FONT.lock().unwrap_or_else(|err| err.into_inner());
     slot.clear();
@@ -398,25 +403,56 @@ pub fn apply(ctx: &egui::Context) {
 
 pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
-    fonts.font_data.insert(
-        "maple_regular".to_owned(),
-        std::sync::Arc::new(FontData::from_static(MAPLE_REGULAR)),
-    );
-    let chain = vec![
-        "maple_regular".to_owned(),
+    let ui_loaded = install_family(&mut fonts, UI_FONT, UI_FAMILIES);
+
+    let mut proportional = Vec::new();
+    let mut monospace = Vec::new();
+    if ui_loaded {
+        proportional.push(UI_FONT.to_owned());
+        monospace.push(UI_FONT.to_owned());
+    }
+    proportional.extend([
+        "Ubuntu-Light".to_owned(),
         "NotoEmoji-Regular".to_owned(),
         "emoji-icon-font".to_owned(),
-    ];
+    ]);
+    monospace.extend([
+        "Hack".to_owned(),
+        "NotoEmoji-Regular".to_owned(),
+        "emoji-icon-font".to_owned(),
+    ]);
     fonts
         .families
-        .insert(FontFamily::Proportional, chain.clone());
-    fonts.families.insert(FontFamily::Monospace, chain);
-    let family = terminal_font();
-    if family.is_empty() {
-        install_builtin_terminal(&mut fonts);
-    } else {
-        install_system_terminal(&mut fonts, &family);
+        .insert(FontFamily::Proportional, proportional);
+    fonts.families.insert(FontFamily::Monospace, monospace);
+
+    let selected = terminal_font();
+    let mut term_chain: Vec<String> = Vec::new();
+    if selected.is_empty() {
+        if install_family(&mut fonts, "term_latin", TERMINAL_FAMILIES) {
+            term_chain.push("term_latin".to_owned());
+        }
+    } else if ui_loaded
+        && UI_FAMILIES
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(&selected))
+    {
+        term_chain.push(UI_FONT.to_owned());
+    } else if install_face(&mut fonts, "term_custom", &selected) {
+        term_chain.push("term_custom".to_owned());
+    } else if install_family(&mut fonts, "term_latin", TERMINAL_FAMILIES) {
+        term_chain.push("term_latin".to_owned());
     }
+    if ui_loaded && !term_chain.iter().any(|key| key == UI_FONT) {
+        term_chain.push(UI_FONT.to_owned());
+    }
+    if term_chain.is_empty() {
+        term_chain.push("Hack".to_owned());
+    }
+    fonts
+        .families
+        .insert(FontFamily::Name("term".into()), term_chain);
+
     install_symbol_fallback(&mut fonts);
 
     ctx.set_fonts(fonts);
@@ -429,41 +465,36 @@ fn terminal_font() -> String {
         .unwrap_or_default()
 }
 
-/// 内置 Maple Mono Normal NF CN：中英文同一字体、同一基线，中文宽度恰为两格。
-fn install_builtin_terminal(fonts: &mut FontDefinitions) {
-    fonts.families.insert(
-        FontFamily::Name("term".into()),
-        vec!["maple_regular".to_owned()],
-    );
+/// 按优先级取第一个可加载的系统字体族。
+fn install_family(fonts: &mut FontDefinitions, key: &str, families: &[&str]) -> bool {
+    families
+        .iter()
+        .any(|family| install_face(fonts, key, family))
 }
 
-/// 系统字体只取常规字面，缺字回落到内置 Maple。
-fn install_system_terminal(fonts: &mut FontDefinitions, family: &str) {
-    let bytes = pick_system_face(font_db(), family).and_then(face_bytes);
-    let Some((bytes, index)) = bytes else {
-        install_builtin_terminal(fonts);
-        return;
+/// 映射系统字体常规字面并注册到 `key`。
+fn install_face(fonts: &mut FontDefinitions, key: &str, family: &str) -> bool {
+    let Some(face) = pick_system_face(font_db(), family) else {
+        return false;
     };
-    let mut data = FontData::from_owned(bytes);
+    let Some((bytes, index)) = face_blob(face) else {
+        return false;
+    };
+    let mut data = FontData::from_static(bytes);
     data.index = index;
-    fonts
-        .font_data
-        .insert("term_custom".to_owned(), Arc::new(data));
-    fonts.families.insert(
-        FontFamily::Name("term".into()),
-        vec!["term_custom".to_owned(), "maple_regular".to_owned()],
-    );
+    fonts.font_data.insert(key.to_owned(), Arc::new(data));
+    true
 }
 
-/// 终端字体缺字时回落到系统符号字体，覆盖 ⏵ ⏸ ⏺ ✻ ✳ 等 Maple 没有的符号。
+/// 终端字体缺字时回落到系统符号字体，覆盖 ⏵ ⏸ ⏺ ✻ ✳ 等符号。
 fn install_symbol_fallback(fonts: &mut FontDefinitions) {
     let Some(face) = pick_system_face(font_db(), SYMBOL_FAMILY) else {
         return;
     };
-    let Some((bytes, index)) = face_bytes(face) else {
+    let Some((bytes, index)) = face_blob(face) else {
         return;
     };
-    let mut data = FontData::from_owned(bytes);
+    let mut data = FontData::from_static(bytes);
     data.index = index;
     fonts
         .font_data
@@ -517,10 +548,17 @@ fn pick_system_face<'a>(db: &'a Database, family: &str) -> Option<&'a FaceInfo> 
         })
 }
 
-fn face_bytes(face: &FaceInfo) -> Option<(Vec<u8>, u32)> {
-    let bytes = match &face.source {
-        Source::File(path) => std::fs::read(path).ok()?,
-        Source::Binary(data) => data.as_ref().as_ref().to_vec(),
+/// 把字体文件映射进进程地址空间，页面按需调入、可由系统回收。
+fn face_blob(face: &FaceInfo) -> Option<(&'static [u8], u32)> {
+    let bytes: &'static [u8] = match &face.source {
+        Source::File(path) => {
+            let file = std::fs::File::open(path).ok()?;
+            // SAFETY: 系统字体文件只读，映射常驻到进程退出。
+            let map = unsafe { memmap2::MmapOptions::new().map(&file).ok()? };
+            let map: &'static memmap2::Mmap = Box::leak(Box::new(map));
+            &map[..]
+        }
+        Source::Binary(data) => Box::leak(data.as_ref().as_ref().to_vec().into_boxed_slice()),
     };
     Some((bytes, face.index))
 }
@@ -562,10 +600,30 @@ mod tests {
     }
 
     #[test]
-    fn picks_regular_face_and_reads_bytes() {
+    fn fonts_cover_chinese_text() {
+        let ctx = egui::Context::default();
+        install_fonts(&ctx);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 600.0),
+            )),
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |_| {});
+        ctx.fonts(|fonts| {
+            let ui = FontId::new(14.0, FontFamily::Proportional);
+            assert!(fonts.has_glyph(&ui, '中'), "界面字体缺中文");
+            let term = FontId::new(15.0, FontFamily::Name("term".into()));
+            assert!(fonts.has_glyph(&term, '中'), "终端字体缺中文");
+        });
+    }
+
+    #[test]
+    fn picks_regular_face_and_maps_bytes() {
         let face = pick_system_face(font_db(), "Consolas").expect("未找到 Consolas");
         assert_eq!(face.style, Style::Normal);
-        let (bytes, _) = face_bytes(face).expect("读取字体文件失败");
+        let (bytes, _) = face_blob(face).expect("映射字体文件失败");
         assert!(bytes.len() > 1024);
     }
 }

@@ -27,7 +27,7 @@ Windows 串口 / SSH / 本地终端调试工具，Rust 原生桌面应用。
 | 快捷键 | 复制 `Shift+Delete`、粘贴 `Shift+Insert`、全选 `Ctrl+Shift+A`、清屏 `Ctrl+Shift+L` |
 | 设置 | 主题、字号、终端字体、快捷键、右键行为、高亮规则、日志目录 |
 | 主题 | 深色、浅色、浅色界面 + 深色终端 |
-| 字体 | 内置 Maple Mono Normal NF CN（中英文等宽、基线一致）作为默认，可从系统字体列表切换任意字体 |
+| 字体 | 使用系统字体：界面用微软雅黑，终端默认 Consolas，缺字回落系统中文字体；可从系统字体列表切换任意字体 |
 
 ## 技术栈
 
@@ -45,12 +45,12 @@ Windows 串口 / SSH / 本地终端调试工具，Rust 原生桌面应用。
 | 文件选择 | rfd 0.18 |
 | 系统信息 | windows-sys 0.61（进程工作集统计） |
 | 配置 | serde + serde_json，camelCase 存储 |
-| 字体 | 内置 Maple Mono Normal NF CN（OFL）；fontdb 0.24 枚举系统字体 |
+| 字体 | fontdb 0.24 枚举并加载系统字体 |
 
 ## 关键优化
 
 - **按行存历史**：回滚缓冲存解码后的文本 + 样式段（`VecDeque`），不存单元格矩阵；默认 20 万行、上限 100 万行。VT 网格只保留 1000 行滚动余量，内存与字号、窗口无关。
-- **字体只装一份**：中英文共用内置 Maple，同一基线；字体以 `FontData::from_static` 零拷贝引用 exe 内嵌数据，不读系统字体。空闲私有工作集约 40MB。
+- **字体从系统加载**：界面用系统微软雅黑，终端默认 Consolas，缺字回落到系统中文字体。
 - **渲染缓存**：历史行按宽度缓存 galley（上限 2000 行），宽度变化才重建；宽字符按列定位，不依赖字体推进宽度，避免中英混排错位。
 - **搜索**：查询只编译一次、复用到每一行；输入 150ms 防抖；新日志到达后只扫描新增行、清理被裁剪的命中，不重扫全部历史；刷新结果不移动视口、不改变当前命中；匹配上限 1 万条，超出显示 `N+`。
 - **串口读取**：读线程按 8ms 聚合（行尾 30ms）再交给 UI，避免逐字节重绘；日志直接写文件并按 8ms 刷盘，不经过 UI。
@@ -101,7 +101,6 @@ apps/serialtool-native/    原生桌面应用
   src/search.rs            搜索
   src/shortcut.rs          快捷键解析与匹配
   src/stamp.rs             时间戳列格式与映射
-  assets/fonts/            内置 Maple Mono 字体与 OFL 授权
 crates/serial-core/        与 UI 无关的核心库：串口会话、解码、切行、保存日志、配置
 crates/shell-core/         本地 ConPTY 与 SSH 会话、known_hosts 校验、ssh config 解析
 ```
