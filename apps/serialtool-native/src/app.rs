@@ -19,6 +19,9 @@ use crate::{
     SIDEBAR_MIN, STATUS_HEIGHT, TAB_HEIGHT,
 };
 
+const FONT_SIZE_MIN: u32 = 10;
+const FONT_SIZE_MAX: u32 = 24;
+
 pub(crate) struct App {
     pub(crate) tabs: Vec<Tab>,
     pub(crate) active: usize,
@@ -49,6 +52,9 @@ pub(crate) struct App {
 
 impl App {
     pub(crate) fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        // Ctrl+= / Ctrl+- 用于调整终端字号，关闭 egui 自带的整体缩放。
+        cc.egui_ctx
+            .options_mut(|options| options.zoom_with_keyboard = false);
         let paths = serial_core::storage::AppPaths::resolve();
         let mut settings =
             serial_core::storage::load_json(&paths.settings_file, serial_core::Settings::default());
@@ -331,6 +337,20 @@ impl eframe::App for App {
             if let Some(tab) = self.tabs.get_mut(self.active) {
                 tab.pending_text.clear();
                 tab.terminal.clear(ctx);
+            }
+        }
+        if !dialog_open {
+            let delta = font_size_delta(ctx);
+            if delta != 0 {
+                let size = next_font_size(self.settings.font_size, delta);
+                if size != self.settings.font_size {
+                    self.settings.font_size = size;
+                    for tab in &mut self.tabs {
+                        tab.terminal.set_font_size(size as f32);
+                    }
+                    self.settings_dirty = Some(Instant::now());
+                    ctx.request_repaint();
+                }
             }
         }
         if !dialog_open {
@@ -671,6 +691,43 @@ fn find_panel_rect(panel: egui::Rect) -> egui::Rect {
     )
 }
 
+/// 终端字号快捷键：Ctrl+= / Ctrl++ 放大，Ctrl+- 缩小。
+fn font_size_delta(ctx: &egui::Context) -> i32 {
+    ctx.input(|input| {
+        let mut delta = 0;
+        for event in &input.events {
+            let egui::Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } = event
+            else {
+                continue;
+            };
+            if !modifiers.ctrl || modifiers.alt {
+                continue;
+            }
+            match key {
+                egui::Key::Plus | egui::Key::Equals => {
+                    delta += 1;
+                }
+                egui::Key::Minus => {
+                    delta -= 1;
+                }
+                _ => {}
+            }
+        }
+        delta
+    })
+}
+
+/// 按快捷键调整后的字号，限制在设置页允许的范围内。
+fn next_font_size(current: u32, delta: i32) -> u32 {
+    let current = current.clamp(FONT_SIZE_MIN, FONT_SIZE_MAX) as i32;
+    (current + delta).clamp(FONT_SIZE_MIN as i32, FONT_SIZE_MAX as i32) as u32
+}
+
 fn shortcut_pressed(ctx: &egui::Context, text: &str, default: &str) -> bool {
     let Some(shortcut) = Shortcut::parse(text).or_else(|| Shortcut::parse(default)) else {
         return false;
@@ -758,4 +815,63 @@ fn process_memory_mb() -> f64 {
 #[cfg(not(windows))]
 fn process_memory_mb() -> f64 {
     0.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::egui::{Key, Modifiers};
+
+    fn key_event(key: Key, modifiers: Modifiers) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }
+    }
+
+    fn delta(events: Vec<egui::Event>) -> i32 {
+        let ctx = egui::Context::default();
+        let mut delta = 0;
+        ctx.run(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                delta = font_size_delta(ctx);
+            },
+        );
+        delta
+    }
+
+    #[test]
+    fn ctrl_plus_minus_change_font_size() {
+        assert_eq!(delta(vec![key_event(Key::Equals, Modifiers::CTRL)]), 1);
+        assert_eq!(
+            delta(vec![key_event(Key::Plus, Modifiers::CTRL | Modifiers::SHIFT)]),
+            1
+        );
+        assert_eq!(delta(vec![key_event(Key::Minus, Modifiers::CTRL)]), -1);
+    }
+
+    #[test]
+    fn font_size_shortcut_requires_ctrl_only() {
+        assert_eq!(delta(vec![key_event(Key::Equals, Modifiers::NONE)]), 0);
+        assert_eq!(delta(vec![key_event(Key::Minus, Modifiers::ALT)]), 0);
+        assert_eq!(
+            delta(vec![key_event(Key::Minus, Modifiers::CTRL | Modifiers::ALT)]),
+            0
+        );
+    }
+
+    #[test]
+    fn font_size_stays_in_range() {
+        assert_eq!(next_font_size(13, 1), 14);
+        assert_eq!(next_font_size(13, -1), 12);
+        assert_eq!(next_font_size(FONT_SIZE_MAX, 1), FONT_SIZE_MAX);
+        assert_eq!(next_font_size(FONT_SIZE_MIN, -1), FONT_SIZE_MIN);
+    }
 }
