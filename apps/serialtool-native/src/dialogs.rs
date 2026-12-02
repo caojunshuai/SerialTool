@@ -51,7 +51,7 @@ fn form_cell(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
     });
 }
 
-fn form_hint(text: &str) -> RichText {
+pub(crate) fn form_hint(text: &str) -> RichText {
     RichText::new(text).size(12.0).color(theme::muted())
 }
 

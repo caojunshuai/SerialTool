@@ -94,7 +94,7 @@ impl MacroDialog {
                         [width, 30.0],
                         egui::TextEdit::singleline(&mut self.form.name)
                             .vertical_align(egui::Align::Center)
-                            .hint_text("例如：重启网络"),
+                            .hint_text(crate::dialogs::form_hint("例如：重启网络")),
                     );
                     if std::mem::take(&mut self.focus_name) {
                         response.request_focus();
@@ -159,7 +159,7 @@ impl MacroDialog {
                         egui::TextEdit::multiline(payload)
                             .font(egui::TextStyle::Monospace)
                             .desired_rows(5)
-                            .hint_text(hint),
+                            .hint_text(crate::dialogs::form_hint(hint)),
                     );
                 });
 
