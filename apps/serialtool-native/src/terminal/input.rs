@@ -419,11 +419,13 @@ impl TerminalView {
         let app_cursor = self.term.mode().contains(TermMode::APP_CURSOR);
         let bracketed = self.term.mode().contains(TermMode::BRACKETED_PASTE);
         let shift_held = ui.input(|input| input.modifiers.shift);
+        // 输入法组合期间按键与文字都由输入法接管，不能转发给终端。
+        let composing = ui.input(|input| ime_composing(&input.events, &self.preedit));
         let mut copy_requested = false;
         let mut select_all_requested = false;
         let mut scroll_steps = 0i32;
+        let mut preedit_changed = false;
         ui.input(|input| {
-            let composing = ime_composing(&input.events);
             for event in &input.events {
                 match event {
                     Event::Text(_) if composing => {}
@@ -433,9 +435,13 @@ impl TerminalView {
                     }
                     Event::Copy => copy_requested = true,
                     Event::Cut => out.push(0x18),
-                    Event::Ime(ImeEvent::Commit(text)) => {
-                        out.extend_from_slice(text.as_bytes());
+                    Event::Ime(ime) => {
+                        if let Some(text) = self.apply_ime_event(ime) {
+                            out.extend_from_slice(text.as_bytes());
+                        }
+                        preedit_changed = true;
                     }
+                    Event::Key { pressed: true, .. } if composing => {}
                     Event::Key {
                         key,
                         pressed: true,
@@ -471,6 +477,9 @@ impl TerminalView {
                 }
             }
         });
+        if preedit_changed {
+            ui.ctx().request_repaint();
+        }
         if copy_requested && !self.copy_active_selection(ui.ctx()) && !shift_held {
             out.push(0x03);
         }
@@ -483,6 +492,27 @@ impl TerminalView {
             ui.ctx().request_repaint();
         }
         out
+    }
+
+    /// 更新输入法组合文字；Commit 时返回需要写入终端的文本。
+    pub(super) fn apply_ime_event<'a>(&mut self, event: &'a ImeEvent) -> Option<&'a str> {
+        match event {
+            ImeEvent::Preedit(text) => {
+                if text != "\n" && text != "\r" {
+                    self.preedit.clone_from(text);
+                }
+                None
+            }
+            ImeEvent::Commit(text) => {
+                self.preedit.clear();
+                Some(text)
+            }
+            ImeEvent::Enabled => None,
+            ImeEvent::Disabled => {
+                self.preedit.clear();
+                None
+            }
+        }
     }
 
     /// 程序开启鼠标上报后，把按键、松开和拖拽移动编码成终端协议字节。
@@ -590,10 +620,15 @@ impl TerminalView {
 
 }
 
-/// 本帧是否处于输入法组合中；组合期间的按键文字由输入法接管，不能转发给终端。
-pub(super) fn ime_composing(events: &[egui::Event]) -> bool {
-    events.iter().any(|event| {
-        matches!(event, Event::Ime(ImeEvent::Preedit(text)) if !text.is_empty())
+/// 是否处于输入法组合中：上一帧的组合文字未清空，或本帧开始/更新了组合。
+pub(super) fn ime_composing(events: &[egui::Event], preedit: &str) -> bool {
+    if !preedit.is_empty() {
+        return true;
+    }
+    events.iter().any(|event| match event {
+        Event::Ime(ImeEvent::Enabled) => true,
+        Event::Ime(ImeEvent::Preedit(text)) => !text.is_empty(),
+        _ => false,
     })
 }
 

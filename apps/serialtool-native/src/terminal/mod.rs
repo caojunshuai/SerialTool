@@ -184,6 +184,8 @@ pub struct TerminalView {
     ime_anchor: Option<(usize, usize)>,
     /// 用户输入后继续跟随光标的截止时间
     ime_follow_until: Option<Instant>,
+    /// 输入法正在组合、尚未提交的文字
+    preedit: String,
 }
 
 impl TerminalView {
@@ -237,6 +239,7 @@ impl TerminalView {
             cursor_shown_at: None,
             ime_anchor: None,
             ime_follow_until: None,
+            preedit: String::new(),
         }
     }
 
@@ -493,6 +496,9 @@ impl TerminalView {
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::IMEAllowed(true));
         }
+        if response.lost_focus() {
+            self.preedit.clear();
+        }
 
         let mut wheel = Vec::new();
         if response.hovered() {
@@ -644,6 +650,7 @@ impl TerminalView {
                 cursor_ready,
                 app_caret,
             );
+            self.draw_preedit(ui, content, cell_width, row_height);
         }
         input
     }
@@ -721,9 +728,70 @@ mod tests {
             egui::Event::Ime(egui::ImeEvent::Preedit("ni".into())),
             egui::Event::Text("n".into()),
         ];
-        assert!(super::input::ime_composing(&events));
+        assert!(super::input::ime_composing(&events, ""));
         let plain = [egui::Event::Text("n".into())];
-        assert!(!super::input::ime_composing(&plain));
+        assert!(!super::input::ime_composing(&plain, ""));
+    }
+
+    #[test]
+    fn history_bottom_matches_grid_rows() {
+        let content = Rect::from_min_size(
+            Pos2::new(10.0, 20.0),
+            egui::vec2(800.0, 100.0),
+        );
+        assert_eq!(super::render::history_bottom(content, 4, 20.0), 100.0);
+        assert_eq!(super::render::history_bottom(content, 10, 20.0), 120.0);
+    }
+
+    #[test]
+    fn history_formats_use_grid_row_height() {
+        let metrics = super::render::Metrics {
+            cell_width: 8.0,
+            row_height: 17.5,
+            baseline: 13.0,
+            fonts: std::array::from_fn(|_| egui::FontId::monospace(13.0)),
+            stamp_font: egui::FontId::monospace(11.0),
+            stamp_width: 60.0,
+        };
+        assert_eq!(
+            super::render::base_format(&metrics).line_height,
+            Some(17.5)
+        );
+        assert_eq!(
+            super::render::span_format(crate::history::Style::default(), &metrics)
+                .line_height,
+            Some(17.5)
+        );
+    }
+
+    #[test]
+    fn ime_keeps_composing_between_frames() {
+        let empty = [egui::Event::Key {
+            key: egui::Key::Backspace,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        }];
+        assert!(super::input::ime_composing(&empty, "ni"));
+        assert!(super::input::ime_composing(
+            &[egui::Event::Ime(egui::ImeEvent::Enabled)],
+            ""
+        ));
+        assert!(!super::input::ime_composing(&empty, ""));
+    }
+
+    #[test]
+    fn ime_commit_returns_text_and_clears_preedit() {
+        let mut view = TerminalView::new(13.0, 100);
+        let preedit = egui::ImeEvent::Preedit("ni".into());
+        assert!(view.apply_ime_event(&preedit).is_none());
+        assert_eq!(view.preedit, "ni");
+        let commit = egui::ImeEvent::Commit("你".into());
+        assert_eq!(view.apply_ime_event(&commit), Some("你"));
+        assert!(view.preedit.is_empty());
+        assert!(view.apply_ime_event(&egui::ImeEvent::Disabled).is_none());
+        assert!(view.preedit.is_empty());
     }
 
     #[test]

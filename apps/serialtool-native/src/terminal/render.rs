@@ -428,6 +428,11 @@ pub(super) struct HistoryRow {
     pub(super) galley: Arc<egui::Galley>,
 }
 
+/// 历史视图底边与实时网格最后一行对齐，切换时整屏不跳动。
+pub(super) fn history_bottom(content: Rect, lines: usize, row_height: f32) -> f32 {
+    (content.top() + lines as f32 * row_height).min(content.bottom())
+}
+
 pub(super) fn layout_history(
     ui: &egui::Ui,
     rect: Rect,
@@ -708,6 +713,7 @@ pub(super) fn base_format(metrics: &Metrics) -> TextFormat {
     TextFormat {
         font_id: metrics.font(FontStyle::Regular),
         color: fg(),
+        line_height: Some(metrics.row_height),
         ..Default::default()
     }
 }
@@ -728,6 +734,7 @@ pub(super) fn span_format(style: Style, metrics: &Metrics) -> TextFormat {
         } else {
             background
         },
+        line_height: Some(metrics.row_height),
         underline: if style.underline {
             Stroke::new(1.0_f32, foreground)
         } else {
@@ -802,6 +809,56 @@ impl TerminalView {
         });
     }
 
+    /// 在输入法锚点处叠加绘制尚未提交的拼音，盖住下面的终端文字。
+    pub(super) fn draw_preedit(
+        &mut self,
+        ui: &egui::Ui,
+        content: Rect,
+        cell_width: f32,
+        row_height: f32,
+    ) {
+        if self.preedit.is_empty() || self.history_view.is_some() {
+            return;
+        }
+        let (row, column) = self.ime_anchor.unwrap_or_else(|| {
+            let grid = self.term.grid();
+            let row = (grid.cursor.point.line.0 + grid.display_offset() as i32)
+                .clamp(0, self.size.lines.saturating_sub(1) as i32)
+                as usize;
+            let column = grid
+                .cursor
+                .point
+                .column
+                .0
+                .min(self.size.columns.saturating_sub(1));
+            (row, column)
+        });
+        let metrics = self.renderer.metrics.as_ref().expect("字体度量未初始化");
+        let galley = ui.fonts(|fonts| {
+            fonts.layout_no_wrap(
+                self.preedit.clone(),
+                metrics.font(FontStyle::Regular),
+                Color32::PLACEHOLDER,
+            )
+        });
+        let x = content.left() + column as f32 * cell_width;
+        let y = content.top() + row as f32 * row_height;
+        let width = galley.size().x.max(cell_width);
+        let painter = ui.painter_at(content);
+        painter.rect_filled(
+            Rect::from_min_size(Pos2::new(x, y), Vec2::new(width, row_height)),
+            0.0,
+            bg(),
+        );
+        let glyph_y = y + metrics.baseline - glyph_baseline(&galley);
+        painter.galley(Pos2::new(x, glyph_y), galley, fg());
+        let line_y = y + row_height - 2.0;
+        painter.line_segment(
+            [Pos2::new(x, line_y), Pos2::new(x + width, line_y)],
+            Stroke::new(1.0_f32, fg()),
+        );
+    }
+
     /// 重新排当前历史视图，鼠标选中和绘制共用这一份行布局。
     pub(super) fn layout_view(
         &mut self,
@@ -822,6 +879,8 @@ impl TerminalView {
         self.history_view = Some(view);
         self.prepare_history_cache(rect.width());
         let metrics = self.renderer.metrics.as_ref().unwrap();
+        let bottom = history_bottom(rect, self.size.lines, metrics.row_height);
+        let rect = Rect::from_min_max(rect.min, Pos2::new(rect.max.x, bottom));
         self.history_rows = layout_history(
             ui,
             rect,
