@@ -50,8 +50,7 @@ enum ShortcutTarget {
 
 #[derive(Default)]
 pub struct Actions {
-    pub save: bool,
-    pub closed: bool,
+    pub commit: bool,
     pub font_size: bool,
     pub history_capacity: bool,
     pub auto_copy: bool,
@@ -63,6 +62,7 @@ pub struct Actions {
 pub struct SettingsDialog {
     pub open: bool,
     section: Section,
+    draft: Settings,
     rules: Vec<HighlightRule>,
     capture: Option<ShortcutTarget>,
     error: Option<String>,
@@ -74,6 +74,7 @@ impl SettingsDialog {
         Self {
             open: false,
             section: Section::Appearance,
+            draft: Settings::default(),
             rules: Vec::new(),
             capture: None,
             error: None,
@@ -82,6 +83,7 @@ impl SettingsDialog {
     }
 
     pub fn open(&mut self, settings: &Settings, default_record_dir: &Path) {
+        self.draft = settings.clone();
         self.rules = match settings.highlight_rules.as_deref() {
             Some(rules) => rules.to_vec(),
             None => highlight::default_rules(),
@@ -98,6 +100,8 @@ impl SettingsDialog {
             return actions;
         }
         let was_capturing = self.capture.is_some();
+        let mut draft = std::mem::take(&mut self.draft);
+        let mut save = false;
         let mut done = false;
         let frame = egui::Frame::popup(&ctx.style())
             .inner_margin(egui::Margin::symmetric(26, 22));
@@ -106,15 +110,7 @@ impl SettingsDialog {
             .show(ctx, |ui| {
                 ui.set_width(860.0);
                 ui.spacing_mut().item_spacing.y = 10.0;
-                ui.horizontal(|ui| {
-                    ui.heading("设置");
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new("所有修改自动保存")
-                            .size(12.5)
-                            .color(theme::text_faint()),
-                    );
-                });
+                ui.heading("设置");
                 ui.add_space(12.0);
 
                 ui.horizontal_top(|ui| {
@@ -144,37 +140,29 @@ impl SettingsDialog {
                                         Section::Appearance => {
                                             self.appearance(
                                                 ui,
-                                                settings,
+                                                &mut draft,
                                                 &mut actions,
                                             );
                                         }
                                         Section::Terminal => {
                                             self.terminal(
                                                 ui,
-                                                settings,
+                                                &mut draft,
                                                 &mut actions,
                                             );
                                         }
                                         Section::Shortcuts => {
-                                            self.shortcuts(
-                                                ui,
-                                                settings,
-                                                &mut actions,
-                                            );
+                                            self.shortcuts(ui, &mut draft);
                                         }
                                         Section::Highlight => {
                                             self.highlight_rules(
                                                 ui,
-                                                settings,
+                                                &mut draft,
                                                 &mut actions,
                                             );
                                         }
                                         Section::Recording => {
-                                            self.recording(
-                                                ui,
-                                                settings,
-                                                &mut actions,
-                                            );
+                                            self.recording(ui, &mut draft);
                                         }
                                         Section::About => {
                                             self.about(ui);
@@ -191,15 +179,23 @@ impl SettingsDialog {
                     ui.with_layout(
                         egui::Layout::right_to_left(egui::Align::Center),
                         |ui| {
-                            let done_button = egui::Button::new(
-                                RichText::new("完成")
+                            let save_button = egui::Button::new(
+                                RichText::new("保存")
                                     .size(13.0)
                                     .color(theme::accent_fg()),
                             )
                             .fill(theme::accent())
                             .corner_radius(8.0)
                             .min_size(egui::vec2(88.0, 32.0));
-                            if ui.add(done_button).clicked() {
+                            if ui.add(save_button).clicked() {
+                                save = true;
+                            }
+                            let cancel_button = egui::Button::new(
+                                RichText::new("取消").size(13.0),
+                            )
+                            .corner_radius(8.0)
+                            .min_size(egui::vec2(88.0, 32.0));
+                            if ui.add(cancel_button).clicked() {
                                 done = true;
                             }
                         },
@@ -209,18 +205,22 @@ impl SettingsDialog {
         );
 
         if was_capturing {
-            self.handle_capture(ctx, settings, &mut actions);
+            self.handle_capture(ctx, &mut draft);
             if modal.backdrop_response.clicked() {
                 done = true;
             }
         } else if modal.should_close() {
             done = true;
         }
+        if save {
+            settings.clone_from(&draft);
+            actions.commit = true;
+            done = true;
+        }
+        self.draft = draft;
         if done {
             self.open = false;
             self.capture = None;
-            actions.closed = true;
-            actions.save = true;
         }
         actions
     }
@@ -251,7 +251,6 @@ impl SettingsDialog {
                             .changed()
                         {
                             actions.theme = true;
-                            actions.save = true;
                         }
                     }
                 });
@@ -270,7 +269,6 @@ impl SettingsDialog {
                             )
                             .changed()
                         {
-                            actions.save = true;
                         }
                     }
                 });
@@ -283,7 +281,6 @@ impl SettingsDialog {
             {
                 settings.font_size = size;
                 actions.font_size = true;
-                actions.save = true;
             }
             ui.label(RichText::new("px").size(11.5).color(theme::text_faint()));
         });
@@ -305,7 +302,6 @@ impl SettingsDialog {
                                 .changed()
                             {
                                 actions.font_family = true;
-                                actions.save = true;
                             }
                             for name in theme::system_fonts() {
                                 if ui
@@ -317,7 +313,6 @@ impl SettingsDialog {
                                     .changed()
                                 {
                                     actions.font_family = true;
-                                    actions.save = true;
                                 }
                             }
                         });
@@ -325,10 +320,8 @@ impl SettingsDialog {
         });
         ui.add_space(4.0);
         if ui.checkbox(&mut settings.timestamps, "左侧时间戳列").changed() {
-            actions.save = true;
         }
         if ui.checkbox(&mut settings.sidebar_hidden, "隐藏侧栏").changed() {
-            actions.save = true;
         }
     }
 
@@ -351,7 +344,6 @@ impl SettingsDialog {
             {
                 settings.max_lines = lines;
                 actions.history_capacity = true;
-                actions.save = true;
             }
         });
         ui.label(
@@ -365,16 +357,10 @@ impl SettingsDialog {
         ui.add_space(8.0);
         if ui.checkbox(&mut settings.auto_copy, "选中自动复制").changed() {
             actions.auto_copy = true;
-            actions.save = true;
         }
     }
 
-    fn shortcuts(
-        &mut self,
-        ui: &mut egui::Ui,
-        settings: &mut Settings,
-        actions: &mut Actions,
-    ) {
+    fn shortcuts(&mut self, ui: &mut egui::Ui, settings: &mut Settings) {
         section_title(ui, "快捷键");
         ui.label(
             RichText::new("点击快捷键框后直接按下组合键，Esc 取消")
@@ -388,7 +374,6 @@ impl SettingsDialog {
             DEFAULT_SEARCH_SHORTCUT,
             ShortcutTarget::Search,
             settings,
-            actions,
         );
         self.shortcut_row(
             ui,
@@ -396,7 +381,6 @@ impl SettingsDialog {
             DEFAULT_FOCUS_SEND_SHORTCUT,
             ShortcutTarget::FocusSend,
             settings,
-            actions,
         );
         self.shortcut_row(
             ui,
@@ -404,10 +388,9 @@ impl SettingsDialog {
             DEFAULT_CLEAR_SHORTCUT,
             ShortcutTarget::Clear,
             settings,
-            actions,
         );
         ui.add_space(10.0);
-        self.right_click_row(ui, settings, actions);
+        self.right_click_row(ui, settings);
         if let Some(error) = &self.error {
             ui.add_space(4.0);
             ui.label(RichText::new(error).size(12.5).color(theme::red()));
@@ -421,7 +404,6 @@ impl SettingsDialog {
         default: &str,
         target: ShortcutTarget,
         settings: &mut Settings,
-        actions: &mut Actions,
     ) {
         let capturing = self.capture == Some(target);
         let value = match target {
@@ -468,17 +450,11 @@ impl SettingsDialog {
                         settings.shortcut_clear = default.to_string();
                     }
                 }
-                actions.save = true;
             }
         });
     }
 
-    fn right_click_row(
-        &mut self,
-        ui: &mut egui::Ui,
-        settings: &mut Settings,
-        actions: &mut Actions,
-    ) {
+    fn right_click_row(&mut self, ui: &mut egui::Ui, settings: &mut Settings) {
         let mut value = settings.right_click.clone();
         form_row(ui, "右键单击", |ui| {
             egui::ComboBox::from_id_salt("settings-right-click")
@@ -492,16 +468,10 @@ impl SettingsDialog {
         });
         if value != settings.right_click {
             settings.right_click = value;
-            actions.save = true;
         }
     }
 
-    fn handle_capture(
-        &mut self,
-        ctx: &egui::Context,
-        settings: &mut Settings,
-        actions: &mut Actions,
-    ) {
+    fn handle_capture(&mut self, ctx: &egui::Context, settings: &mut Settings) {
         let Some(target) = self.capture else {
             return;
         };
@@ -555,7 +525,6 @@ impl SettingsDialog {
             ShortcutTarget::Clear => settings.shortcut_clear = label,
         }
         self.error = None;
-        actions.save = true;
     }
 
     fn highlight_rules(
@@ -571,7 +540,6 @@ impl SettingsDialog {
                 .checkbox(&mut settings.enhance, "启用规则高亮")
                 .changed()
             {
-                actions.save = true;
             }
             ui.with_layout(
                 egui::Layout::right_to_left(egui::Align::Center),
@@ -678,16 +646,10 @@ impl SettingsDialog {
         if changed {
             settings.highlight_rules = Some(self.rules.clone());
             actions.highlight_rules = true;
-            actions.save = true;
         }
     }
 
-    fn recording(
-        &mut self,
-        ui: &mut egui::Ui,
-        settings: &mut Settings,
-        actions: &mut Actions,
-    ) {
+    fn recording(&mut self, ui: &mut egui::Ui, settings: &mut Settings) {
         section_title(ui, "日志保存");
         let default_dir = self.default_record_dir.display().to_string();
         let mut dir = settings.record_dir.clone().unwrap_or_default();
@@ -708,7 +670,6 @@ impl SettingsDialog {
                 } else {
                     Some(dir.clone())
                 };
-                actions.save = true;
             }
             let browse = ui.add_sized(
                 [72.0, 30.0],
@@ -723,7 +684,6 @@ impl SettingsDialog {
                 if let Some(path) = picker.pick_folder() {
                     dir = path.display().to_string();
                     settings.record_dir = Some(dir.clone());
-                    actions.save = true;
                 }
             }
             if ui
@@ -734,7 +694,6 @@ impl SettingsDialog {
                 .clicked()
             {
                 settings.record_dir = None;
-                actions.save = true;
             }
         });
         form_row(ui, "保存内容", |ui| {
@@ -764,7 +723,6 @@ impl SettingsDialog {
             .checkbox(&mut settings.record_timestamps, "文本日志保存时间戳")
             .changed()
         {
-            actions.save = true;
         }
     }
 

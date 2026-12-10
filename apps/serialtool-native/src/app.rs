@@ -604,13 +604,10 @@ impl App {
         actions: settings_dialog::Actions,
         ctx: &egui::Context,
     ) {
-        if actions.save {
-            self.settings_dirty = Some(Instant::now());
+        if !actions.commit {
+            return;
         }
-        if actions.closed {
-            self.save_settings();
-            self.settings_dirty = None;
-        }
+        self.settings_dirty = None;
         if actions.theme {
             theme::set_mode(theme::Mode::from_setting(&self.settings.theme));
             theme::apply(ctx);
@@ -656,6 +653,7 @@ impl App {
             }
             ctx.request_repaint();
         }
+        self.save_settings();
     }
 }
 
