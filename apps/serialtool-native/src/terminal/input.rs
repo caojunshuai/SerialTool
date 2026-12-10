@@ -1,5 +1,6 @@
 use std::time::Instant;
 
+use alacritty_terminal::grid::Scroll;
 use alacritty_terminal::index::{Column, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::{viewport_to_point, TermMode};
@@ -10,6 +11,22 @@ use eframe::egui::{
 use crate::selection::HistorySelection;
 
 use super::{TerminalView, IME_FOLLOW};
+
+/// 拖拽选区自动滚动的间隔
+const DRAG_SCROLL_INTERVAL: f32 = 0.04;
+/// 自动滚动单次最多行数
+const DRAG_SCROLL_MAX_ROWS: i32 = 4;
+/// 每多越过这么多行高，单次多滚一行
+const DRAG_SCROLL_ACCEL_ROWS: f32 = 4.0;
+
+/// 指针越出内容区多远换算成本次滚动的行数。
+pub(super) fn drag_scroll_rows(overshoot: f32, row_height: f32) -> i32 {
+    if row_height <= 0.0 {
+        return 1;
+    }
+    let extra = (overshoot / (row_height * DRAG_SCROLL_ACCEL_ROWS)).floor() as i32;
+    (1 + extra.max(0)).clamp(1, DRAG_SCROLL_MAX_ROWS)
+}
 
 /// 程序请求的鼠标上报粒度。
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -266,7 +283,8 @@ impl TerminalView {
         let Some(pos) = response.interact_pointer_pos() else {
             return;
         };
-        if blocked.contains(pos) {
+        let selecting = self.grid_selecting || self.history_selecting;
+        if blocked.contains(pos) && !selecting {
             return;
         }
         let (pressed, down, released) = ui.input(|input| {
@@ -291,6 +309,7 @@ impl TerminalView {
             self.term.selection = None;
             self.grid_selecting = false;
             self.history_selecting = false;
+            self.drag_scroll_acc = 0.0;
             return;
         }
 
@@ -299,6 +318,7 @@ impl TerminalView {
             self.term.selection = None;
             self.grid_selecting = false;
             self.history_selecting = false;
+            self.drag_scroll_acc = 0.0;
 
             if self.content_rect.contains(pos) {
                 if self.history_view.is_some() {
@@ -317,6 +337,7 @@ impl TerminalView {
         }
 
         if down && (self.grid_selecting || self.history_selecting) {
+            self.drag_auto_scroll(ui, pos, row_height);
             if self.history_selecting {
                 if let Some(text_pos) = self.history_text_pos(pos) {
                     if let Some(selection) = self.history_selection.as_mut() {
@@ -334,6 +355,7 @@ impl TerminalView {
             self.finish_selection(ui.ctx());
             self.grid_selecting = false;
             self.history_selecting = false;
+            self.drag_scroll_acc = 0.0;
         }
 
         let triple = response.triple_clicked();
@@ -362,6 +384,37 @@ impl TerminalView {
             }
             ui.ctx().request_repaint();
         }
+    }
+
+    /// 拖拽选区越过内容区上下沿时持续滚动视图。
+    fn drag_auto_scroll(&mut self, ui: &egui::Ui, pos: Pos2, row_height: f32) {
+        let content = self.content_rect;
+        let above = pos.y < content.top();
+        let below = !above && pos.y > content.bottom();
+        if !above && !below {
+            self.drag_scroll_acc = 0.0;
+            return;
+        }
+        let dt = ui.input(|input| input.stable_dt).clamp(0.0, 0.1);
+        self.drag_scroll_acc += dt;
+        if self.drag_scroll_acc < DRAG_SCROLL_INTERVAL {
+            ui.ctx().request_repaint();
+            return;
+        }
+        self.drag_scroll_acc = 0.0;
+        let overshoot = if above {
+            content.top() - pos.y
+        } else {
+            pos.y - content.bottom()
+        };
+        let rows = drag_scroll_rows(overshoot, row_height);
+        let steps = if above { rows } else { -rows };
+        if self.history_selecting {
+            self.scroll_history_for_drag(steps);
+        } else if self.grid_selecting {
+            self.term.scroll_display(Scroll::Delta(steps));
+        }
+        ui.ctx().request_repaint();
     }
 
 

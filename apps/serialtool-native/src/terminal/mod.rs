@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use alacritty_terminal::event::{Event as TermEvent, EventListener, WindowSize};
-use alacritty_terminal::grid::Dimensions;
+use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::term::{Config, Term, TermDamage, TermMode};
 use alacritty_terminal::vte::ansi::{Processor, Rgb, StdSyncHandler};
 use eframe::egui::{self, PointerButton, Pos2, Rect, Sense};
@@ -152,6 +152,8 @@ pub struct TerminalView {
     viewport: Rc<StdCell<(u16, u16, u16, u16)>>,
     size: TermSize,
     scroll_acc: f32,
+    /// 拖拽选区自动滚动的时间累积
+    drag_scroll_acc: f32,
     cell_width: f32,
     cell_height: f32,
     /// 备屏每行最后一次更新时间；None 表示该行还没写过
@@ -214,6 +216,7 @@ impl TerminalView {
             viewport,
             size,
             scroll_acc: 0.0,
+            drag_scroll_acc: 0.0,
             cell_width: 8.0,
             cell_height: 16.0,
             alt_stamps: Vec::new(),
@@ -394,6 +397,7 @@ impl TerminalView {
 
     pub fn focus_seq(&mut self, seq: u64) {
         self.recorder.flush();
+        self.scroll_grid_to_bottom();
         let Some(last) = self.recorder.history().last_seq() else {
             return;
         };
@@ -418,6 +422,7 @@ impl TerminalView {
             return;
         }
         self.feed(ctx, b"\x1b[2J\x1b[H");
+        self.scroll_grid_to_bottom();
         self.recorder.clear();
         self.history_view = None;
         self.history_galleys.clear();
@@ -554,6 +559,9 @@ impl TerminalView {
                         }
                     }
                     ui.ctx().request_repaint();
+                } else if self.term.grid().display_offset() > 0 {
+                    self.term.scroll_display(Scroll::Delta(rows));
+                    ui.ctx().request_repaint();
                 } else {
                     self.scroll_history(rows);
                     ui.ctx().request_repaint();
@@ -582,6 +590,7 @@ impl TerminalView {
 
         let menu = self.handle_right_click(&response, view, &mut input);
         if !input.is_empty() {
+            self.scroll_grid_to_bottom();
             self.history_view = None;
             self.history_selection = None;
             self.term.selection = None;
@@ -981,6 +990,51 @@ mod tests {
         }
         view.scroll_history(1);
         assert!(view.history_view.is_some());
+    }
+
+    #[test]
+    fn drag_scroll_speeds_up_away_from_edge() {
+        assert_eq!(super::input::drag_scroll_rows(0.0, 10.0), 1);
+        assert_eq!(super::input::drag_scroll_rows(39.0, 10.0), 1);
+        assert_eq!(super::input::drag_scroll_rows(40.0, 10.0), 2);
+        assert_eq!(super::input::drag_scroll_rows(400.0, 10.0), 4);
+    }
+
+    #[test]
+    fn history_drag_scroll_stops_at_newest_line() {
+        let mut view = TerminalView::new(13.0, 100);
+        view.size = TermSize {
+            lines: 5,
+            columns: 20,
+        };
+        for index in 0..12 {
+            let line = format!("line {index}\r\n");
+            view.recorder.feed(line.as_bytes());
+        }
+        view.scroll_history(2);
+        assert!(view.history_view.is_some());
+        let last = view.recorder.history().last_seq().unwrap();
+        view.scroll_history_for_drag(-100);
+        assert_eq!(view.history_view, Some(last.saturating_sub(1)));
+    }
+
+    #[test]
+    fn entering_history_view_resets_grid_offset() {
+        let mut view = TerminalView::new(13.0, 100);
+        let ctx = egui::Context::default();
+        view.size = TermSize {
+            lines: 5,
+            columns: 20,
+        };
+        view.term.resize(view.size);
+        for index in 0..12 {
+            let line = format!("line {index}\r\n");
+            view.feed(&ctx, line.as_bytes());
+        }
+        view.term.scroll_display(Scroll::Delta(1));
+        assert_eq!(view.term.grid().display_offset(), 1);
+        view.scroll_history(1);
+        assert_eq!(view.term.grid().display_offset(), 0);
     }
 
     #[test]

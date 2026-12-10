@@ -80,6 +80,7 @@ impl TerminalView {
     }
 
     pub(super) fn select_all(&mut self) {
+        self.scroll_grid_to_bottom();
         self.recorder.flush();
         let history = self.recorder.history();
         if let Some(last) = history.last_seq() {

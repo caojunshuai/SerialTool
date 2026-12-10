@@ -39,26 +39,11 @@ pub fn fill_down(stamps: &[Option<i64>]) -> impl Iterator<Item = Option<i64>> + 
     })
 }
 
-fn stamp_block(
-    out: &mut [Option<i64>],
-    bottom: i32,
-    rows: usize,
-    epoch_ms: i64,
-) {
-    if out.is_empty() {
-        return;
-    }
-    let top = bottom - rows as i32 + 1;
-    let last = bottom.min(out.len() as i32 - 1);
-    for row in top.max(0)..=last {
-        out[row as usize] = Some(epoch_ms);
-    }
-}
-
 /// 计算实时屏每一行的时间戳。
 ///
 /// `cursor_row` 是当前行所在的屏幕行；`pending_above` 是光标以上还留在
 /// 屏幕窗口里的行，每行占一个屏幕行，自上而下；再往上按历史逻辑行排。
+/// `display_offset` 是网格回滚的行数，可见行整体向上移动对应的行数。
 /// alt screen 不在历史里，由调用方直接返回空。
 pub fn live_stamps(
     history: &HistoryBuffer,
@@ -67,37 +52,57 @@ pub fn live_stamps(
     cursor_row: i32,
     screen_rows: usize,
     columns: usize,
+    display_offset: usize,
 ) -> Vec<Option<i64>> {
     let mut out = vec![None; screen_rows];
     if screen_rows == 0 || columns == 0 || cursor_row < 0 {
         return out;
     }
-    let mut bottom = cursor_row.min(screen_rows as i32 - 1);
-    out[bottom as usize] = Some(current_epoch_ms);
-    bottom -= 1;
+    let offset = display_offset as i32;
+    let lowest = -offset;
+    let highest = cursor_row.max(screen_rows as i32 - 1 - offset);
+    if highest < lowest {
+        return out;
+    }
+    // 按网格行号（回滚后为负）临时存放，最后映射到可见行
+    let mut rows = vec![None; (highest - lowest + 1) as usize];
+    rows[(cursor_row - lowest) as usize] = Some(current_epoch_ms);
+
+    let mut bottom = cursor_row - 1;
     for epoch in pending_above.iter().rev() {
-        if bottom < 0 {
-            return out;
+        if bottom < lowest {
+            break;
         }
-        out[bottom as usize] = Some(*epoch);
+        rows[(bottom - lowest) as usize] = Some(*epoch);
         bottom -= 1;
     }
 
     let mut seq = history.last_seq();
-    while bottom >= 0 {
+    while bottom >= lowest {
         let Some(current) = seq else {
             break;
         };
         let Some(line) = history.get(current) else {
             break;
         };
-        let rows = visual_rows(line.cells_width, columns);
-        stamp_block(&mut out, bottom, rows, line.epoch_ms);
-        bottom -= rows as i32;
+        let visual = visual_rows(line.cells_width, columns) as i32;
+        let mut row = bottom;
+        while row >= lowest && row > bottom - visual {
+            rows[(row - lowest) as usize] = Some(line.epoch_ms);
+            row -= 1;
+        }
+        bottom -= visual;
         if current == history.first_seq() {
             break;
         }
         seq = Some(current - 1);
+    }
+
+    for (screen, slot) in out.iter_mut().enumerate() {
+        let row = screen as i32 - offset;
+        if row >= lowest && row <= highest {
+            *slot = rows[(row - lowest) as usize];
+        }
     }
     out
 }
@@ -117,29 +122,36 @@ mod tests {
     #[test]
     fn maps_wrapped_lines_from_cursor() {
         let history = history(&[(10, 1), (20, 2), (0, 3)]);
-        let stamps = live_stamps(&history, &[], 4, 4, 5, 10);
+        let stamps = live_stamps(&history, &[], 4, 4, 5, 10, 0);
         assert_eq!(stamps, vec![Some(1), Some(2), Some(2), Some(3), Some(4)]);
     }
 
     #[test]
     fn pending_rows_fill_above_cursor() {
         let history = history(&[(10, 1)]);
-        let stamps = live_stamps(&history, &[9], 9, 3, 4, 10);
+        let stamps = live_stamps(&history, &[9], 9, 3, 4, 10, 0);
         assert_eq!(stamps, vec![None, Some(1), Some(9), Some(9)]);
     }
 
     #[test]
     fn short_history_leaves_top_blank() {
         let history = history(&[(3, 1)]);
-        let stamps = live_stamps(&history, &[], 2, 4, 5, 10);
+        let stamps = live_stamps(&history, &[], 2, 4, 5, 10, 0);
         assert_eq!(stamps, vec![None, None, None, Some(1), Some(2)]);
     }
 
     #[test]
     fn empty_history_stamps_cursor_line() {
         let history = history(&[]);
-        let stamps = live_stamps(&history, &[], 7, 2, 4, 10);
+        let stamps = live_stamps(&history, &[], 7, 2, 4, 10, 0);
         assert_eq!(stamps, vec![None, None, Some(7), None]);
+    }
+
+    #[test]
+    fn display_offset_shifts_visible_stamps() {
+        let history = history(&[(5, 0), (10, 1), (20, 2), (0, 3)]);
+        let stamps = live_stamps(&history, &[], 4, 4, 5, 10, 1);
+        assert_eq!(stamps, vec![Some(0), Some(1), Some(2), Some(2), Some(3)]);
     }
 
     #[test]

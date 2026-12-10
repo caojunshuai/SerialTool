@@ -959,8 +959,9 @@ impl TerminalView {
             }
             return;
         }
-        let cursor_row = self.term.grid().cursor.point.line.0
-            + self.term.grid().display_offset() as i32;
+        let grid = self.term.grid();
+        let cursor_row = grid.cursor.point.line.0;
+        let display_offset = grid.display_offset();
         let stamps = stamp::live_stamps(
             self.recorder.history(),
             &self.recorder.pending_above(),
@@ -968,6 +969,7 @@ impl TerminalView {
             cursor_row,
             self.size.lines,
             self.size.columns,
+            display_offset,
         );
         for (row, epoch) in stamps.iter().enumerate() {
             let Some(epoch) = epoch else {
