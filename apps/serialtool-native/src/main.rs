@@ -4,6 +4,7 @@
 mod app;
 mod auth_dialog;
 mod backend;
+mod crash;
 mod dialogs;
 mod highlight;
 mod history;
@@ -40,6 +41,7 @@ const SIDEBAR_MIN: f32 = 260.0;
 const SIDEBAR_MAX: f32 = 560.0;
 
 fn main() -> eframe::Result<()> {
+    crash::install(&serial_core::storage::startup_dir());
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1100.0, 720.0])
@@ -47,9 +49,13 @@ fn main() -> eframe::Result<()> {
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
-    eframe::run_native(
+    let result = eframe::run_native(
         "serialtool-native",
         options,
         Box::new(|cc| Ok(Box::new(App::new(cc)))),
-    )
+    );
+    if let Err(error) = &result {
+        crash::record_error(&error.to_string());
+    }
+    result
 }

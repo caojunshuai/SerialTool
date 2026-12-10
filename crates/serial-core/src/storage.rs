@@ -18,7 +18,7 @@ pub struct AppPaths {
 }
 
 /// 启动目录（双击 exe / 命令行所在目录）；取不到时退回 exe 所在目录
-fn startup_dir() -> PathBuf {
+pub fn startup_dir() -> PathBuf {
     std::env::current_dir()
         .ok()
         .or_else(|| {
