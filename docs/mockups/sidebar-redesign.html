@@ -1,0 +1,814 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SerialTool · 侧栏重设计对比</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    min-height: 100vh;
+    padding: 28px 30px 26px;
+    background: #eef0f3;
+    color: #333740;
+    font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .mono { font-family: Consolas, "Cascadia Mono", "Courier New", monospace; }
+
+  .page-head {
+    max-width: 1030px;
+    margin: 0 auto 18px;
+    display: flex;
+    align-items: flex-end;
+    gap: 16px;
+  }
+  .page-head h1 {
+    margin: 0;
+    font-size: 19px;
+    font-weight: 600;
+    letter-spacing: .2px;
+    color: #2a2e36;
+  }
+  .page-head p {
+    margin: 5px 0 0;
+    font-size: 11.5px;
+    color: #7b8390;
+  }
+  .theme-switch {
+    margin-left: auto;
+    display: flex;
+    padding: 2px;
+    gap: 2px;
+    background: rgba(15,23,42,.05);
+    border-radius: 8px;
+  }
+  .theme-switch button {
+    border: 0;
+    background: transparent;
+    color: #6b7280;
+    font: inherit;
+    font-size: 11.5px;
+    padding: 4px 11px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .theme-switch button.on {
+    background: #fff;
+    color: #333740;
+    box-shadow: 0 1px 2px rgba(15,23,42,.08);
+  }
+
+  .compare {
+    max-width: 1030px;
+    margin: 0 auto;
+    display: grid;
+    grid-template-columns: repeat(3, 300px);
+    gap: 26px;
+    justify-content: space-between;
+  }
+  .opt-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 28px;
+    margin-bottom: 8px;
+  }
+  .opt-tag {
+    width: 18px;
+    height: 18px;
+    display: grid;
+    place-items: center;
+    border-radius: 4px;
+    background: rgba(15,23,42,.07);
+    color: #4c5360;
+    font: 10px/1 Consolas, monospace;
+  }
+  .opt-name { font-size: 13px; font-weight: 600; color: #333740; }
+  .rec {
+    margin-left: 2px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: rgba(47,125,66,.10);
+    color: #2f7d42;
+    font-size: 10px;
+  }
+  .legend-dot { margin-left: auto; font-size: 10.5px; color: #8a919c; }
+
+  .mock {
+    --sidebar: #e9ecf0;
+    --app: #f6f7f9;
+    --elev: #ffffff;
+    --field: #ffffff;
+    --card: rgba(15,23,42,.03);
+    --card-hover: rgba(15,23,42,.055);
+    --hover: rgba(15,23,42,.055);
+    --press: rgba(15,23,42,.12);
+    --line: rgba(15,23,42,.12);
+    --line-soft: rgba(15,23,42,.06);
+    --text: #333740;
+    --dim: #5f6672;
+    --faint: #6b7280;
+    --muted: #8a919c;
+    --accent: #2f7d42;
+    --accent-tint: rgba(47,125,66,.086);
+    --accent-stroke: rgba(47,125,66,.35);
+    --amber: #c18401;
+    --amber-tint: rgba(193,132,1,.086);
+    --sky: #0184bc;
+    --sky-tint: rgba(1,132,188,.08);
+    --red: #d0443f;
+    width: 300px;
+    height: 632px;
+    overflow: hidden;
+    border-radius: 11px;
+    background: var(--sidebar);
+    border: 1px solid rgba(15,23,42,.10);
+    box-shadow: 0 8px 22px rgba(15,23,42,.07);
+  }
+  .mock[data-theme="dark"] {
+    --sidebar: #21252b;
+    --app: #282c34;
+    --elev: #2c313a;
+    --field: #1c2026;
+    --card: rgba(255,255,255,.025);
+    --card-hover: rgba(255,255,255,.05);
+    --hover: rgba(255,255,255,.05);
+    --press: rgba(255,255,255,.09);
+    --line: rgba(0,0,0,.22);
+    --line-soft: rgba(255,255,255,.06);
+    --text: #dcdfe4;
+    --dim: #abb2bf;
+    --faint: #8b94a5;
+    --muted: #6b7280;
+    --accent: #98c379;
+    --accent-tint: rgba(152,195,121,.10);
+    --accent-stroke: rgba(152,195,121,.32);
+    --amber: #e5c07b;
+    --amber-tint: rgba(229,192,123,.10);
+    --sky: #61afef;
+    --sky-tint: rgba(97,175,239,.10);
+    --red: #e06c75;
+    border-color: rgba(0,0,0,.35);
+    box-shadow: 0 8px 22px rgba(0,0,0,.18);
+  }
+
+  .sidebar { height: 100%; padding: 0 8px 10px; }
+
+  /* ---------- 分组头 ---------- */
+  .sec-head {
+    height: 34px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 0 5px 0 8px;
+  }
+  .sec-title { font-size: 12px; color: var(--dim); letter-spacing: .1px; }
+  .sec-count { font-family: Consolas, monospace; font-size: 10px; color: var(--faint); }
+  .sec-add {
+    margin-left: auto;
+    width: 22px;
+    height: 22px;
+    display: grid;
+    place-items: center;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--faint);
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .sec-add:hover { background: var(--hover); color: var(--text); }
+  .sec-gap { height: 12px; }
+
+  /* ---------- A 扁平列表 ---------- */
+  .p-list { display: flex; flex-direction: column; gap: 2px; }
+  .p-row {
+    position: relative;
+    display: grid;
+    grid-template-columns: 22px minmax(0, 1fr) 41px;
+    column-gap: 7px;
+    align-items: center;
+    min-height: 44px;
+    padding: 4px 6px 4px 9px;
+    border: 1px solid transparent;
+    border-radius: 7px;
+  }
+  .p-row:hover, .p-row.hover { background: var(--hover); }
+  .p-row.opened::before,
+  .p-row.active::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 13px;
+    bottom: 13px;
+    width: 2px;
+    border-radius: 1px;
+    background: var(--line);
+  }
+  .p-row.active {
+    background: var(--elev);
+    border-color: var(--line-soft);
+    box-shadow: 0 1px 2px rgba(15,23,42,.04);
+  }
+  .p-row.active::before { top: 11px; bottom: 11px; background: var(--accent); }
+  .p-kind {
+    font-family: Consolas, monospace;
+    font-size: 9px;
+    font-weight: 600;
+    letter-spacing: .3px;
+    line-height: 1;
+  }
+  .p-kind.sh { color: var(--amber); }
+  .p-kind.com { color: var(--accent); }
+  .p-kind.ssh { color: var(--sky); }
+  .p-body { min-width: 0; }
+  .p-name {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12.5px;
+    color: var(--text);
+    line-height: 16px;
+    white-space: nowrap;
+  }
+  .p-name .name { overflow: hidden; text-overflow: ellipsis; }
+  .conn { width: 5px; height: 5px; flex: 0 0 auto; border-radius: 50%; background: var(--accent); }
+  .p-meta {
+    margin-top: 1px;
+    font-size: 10.5px;
+    color: var(--faint);
+    line-height: 14px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .acts {
+    display: flex;
+    gap: 1px;
+    justify-content: flex-end;
+    visibility: hidden;
+  }
+  .p-row:hover .acts, .p-row.hover .acts,
+  .m-row:hover .acts, .m-row.hover .acts,
+  .c-row:hover .acts, .c-row.hover .acts { visibility: visible; }
+  .act {
+    width: 20px;
+    height: 20px;
+    display: grid;
+    place-items: center;
+    border-radius: 4px;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .act:hover { background: var(--press); color: var(--text); }
+  .act.danger:hover { color: var(--red); }
+  .act svg { width: 12px; height: 12px; display: block; }
+
+  /* ---------- 快捷发送行 ---------- */
+  .m-list { display: flex; flex-direction: column; gap: 1px; }
+  .m-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 30px;
+    padding: 0 6px 0 9px;
+    border-radius: 6px;
+  }
+  .m-row:hover, .m-row.hover { background: var(--hover); }
+  .m-row.loop { background: var(--amber-tint); }
+  .m-row.loop::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 8px;
+    bottom: 8px;
+    width: 2px;
+    border-radius: 1px;
+    background: var(--amber);
+  }
+  .m-name {
+    flex: 0 0 46px;
+    min-width: 0;
+    font-size: 11.5px;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .m-cmd {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-family: Consolas, "Cascadia Mono", monospace;
+    font-size: 10.5px;
+    color: var(--faint);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .m-loop {
+    flex: 0 0 auto;
+    font-family: Consolas, monospace;
+    font-size: 9.5px;
+    color: var(--amber);
+  }
+  .m-acts { flex: 0 0 41px; }
+
+  /* ---------- B 分组面板 ---------- */
+  .group {
+    background: var(--card);
+    border: 1px solid var(--line-soft);
+    border-radius: 9px;
+    overflow: hidden;
+  }
+  .group .p-row {
+    border: 0;
+    border-radius: 0;
+    min-height: 46px;
+    padding: 5px 9px 5px 10px;
+  }
+  .group .p-row + .p-row { box-shadow: inset 0 1px 0 var(--line-soft); }
+  .group .p-row:hover { background: var(--hover); }
+  .group .p-row.opened::before { top: 14px; bottom: 14px; }
+  .group .p-row.active {
+    background: var(--accent-tint);
+    box-shadow: inset 2px 0 0 var(--accent);
+    border: 0;
+  }
+  .group .p-row.active::before { display: none; }
+  .badge {
+    justify-self: start;
+    padding: 1px 4px;
+    border-radius: 4px;
+    font-family: Consolas, monospace;
+    font-size: 8.5px;
+    font-weight: 600;
+    letter-spacing: .3px;
+    line-height: 12px;
+  }
+  .badge.sh { color: var(--amber); background: var(--amber-tint); }
+  .badge.com { color: var(--accent); background: var(--accent-tint); }
+  .badge.ssh { color: var(--sky); background: var(--sky-tint); }
+  .group .m-row { border-radius: 0; height: 32px; padding: 0 9px 0 10px; }
+  .group .m-row + .m-row { box-shadow: inset 0 1px 0 var(--line-soft); }
+  .group .m-row.loop { background: var(--amber-tint); }
+  .group .m-row.loop::before { top: 9px; bottom: 9px; }
+
+  /* ---------- C 极简导航 ---------- */
+  .search {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 30px;
+    margin: 9px 0 1px;
+    padding: 0 8px;
+    border: 1px solid var(--line-soft);
+    border-radius: 7px;
+    background: var(--field);
+    color: var(--faint);
+  }
+  .search svg { width: 12px; height: 12px; flex: 0 0 auto; }
+  .search .ph { font-size: 11.5px; }
+  .search .kbd {
+    margin-left: auto;
+    padding: 1px 4px;
+    border: 1px solid var(--line-soft);
+    border-radius: 4px;
+    font-family: Consolas, monospace;
+    font-size: 9px;
+    color: var(--muted);
+  }
+  .sec-head.compact { height: 30px; gap: 5px; padding-right: 6px; }
+  .chev { width: 10px; height: 10px; color: var(--faint); flex: 0 0 auto; }
+  .sec-head.compact .sec-title { font-size: 11.5px; }
+  .c-row {
+    position: relative;
+    display: grid;
+    grid-template-columns: 20px minmax(0, 1fr) auto 41px;
+    column-gap: 7px;
+    align-items: center;
+    height: 30px;
+    padding: 0 6px 0 9px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+  }
+  .c-row:hover { background: var(--hover); }
+  .c-row.active {
+    background: var(--elev);
+    border-color: var(--line-soft);
+    box-shadow: 0 1px 2px rgba(15,23,42,.04);
+  }
+  .c-row.active::before,
+  .c-row.opened::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 9px;
+    bottom: 9px;
+    width: 2px;
+    border-radius: 1px;
+    background: var(--line);
+  }
+  .c-row.active::before { background: var(--accent); }
+  .c-kind {
+    font-family: Consolas, monospace;
+    font-size: 8.5px;
+    font-weight: 600;
+    letter-spacing: .3px;
+  }
+  .c-kind.sh { color: var(--amber); }
+  .c-kind.com { color: var(--accent); }
+  .c-kind.ssh { color: var(--sky); }
+  .c-name {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    font-size: 12px;
+    color: var(--text);
+    white-space: nowrap;
+  }
+  .c-name span { overflow: hidden; text-overflow: ellipsis; }
+  .c-meta {
+    font-family: Consolas, monospace;
+    font-size: 9.5px;
+    color: var(--faint);
+    white-space: nowrap;
+    max-width: 96px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .c-row .m-row {
+    height: 28px;
+    padding-left: 9px;
+  }
+  .c-row { cursor: default; }
+
+  /* ---------- 说明 ---------- */
+  .opt-note {
+    margin: 10px 0 0;
+    font-size: 11px;
+    line-height: 1.65;
+    color: #6b7280;
+    height: 56px;
+  }
+  .legend {
+    max-width: 1030px;
+    margin: 16px auto 0;
+    padding-top: 12px;
+    border-top: 1px solid rgba(15,23,42,.08);
+    font-size: 10.5px;
+    color: #8a919c;
+  }
+  .legend b { color: #6b7280; font-weight: 500; }
+</style>
+</head>
+<body>
+<header class="page-head">
+  <div>
+    <h1>侧栏重设计 · 方案对比</h1>
+    <p>同一组数据 · 300px 宽 · 现有 One Half 配色 token</p>
+  </div>
+  <div class="theme-switch">
+    <button id="lightBtn" class="on" type="button">浅色</button>
+    <button id="darkBtn" type="button">深色</button>
+  </div>
+</header>
+
+<main class="compare">
+
+  <!-- ========== A ========== -->
+  <section class="option">
+    <div class="opt-head">
+      <span class="opt-tag">A</span>
+      <span class="opt-name">扁平列表</span>
+      <span class="rec">推荐</span>
+    </div>
+    <div class="mock" data-theme="light">
+      <div class="sidebar">
+        <div class="sec-head">
+          <span class="sec-title">连接配置</span>
+          <span class="sec-count">5</span>
+          <button class="sec-add" type="button">+</button>
+        </div>
+        <div class="p-list">
+          <div class="p-row active">
+            <span class="p-kind sh">SH</span>
+            <div class="p-body">
+              <div class="p-name"><span class="name">WSL</span><span class="conn"></span></div>
+              <div class="p-meta">本地终端 · WSL</div>
+            </div>
+            <div class="acts">
+              <span class="act" title="编辑配置"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M10.6 2.9l2.5 2.5-7.3 7.3-3.2.7.7-3.2z"/><path d="M9.4 4.1l2.5 2.5"/></svg></span>
+              <span class="act danger" title="删除配置"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.8 4.4h10.4M6.2 4.4V2.9h3.6v1.5M4 4.4l.7 8.7h6.6l.7-8.7"/></svg></span>
+            </div>
+          </div>
+          <div class="p-row hover">
+            <span class="p-kind com">COM</span>
+            <div class="p-body">
+              <div class="p-name"><span class="name">COM64</span></div>
+              <div class="p-meta">COM64 · 115200 · 8N1</div>
+            </div>
+            <div class="acts">
+              <span class="act" title="编辑配置"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M10.6 2.9l2.5 2.5-7.3 7.3-3.2.7.7-3.2z"/><path d="M9.4 4.1l2.5 2.5"/></svg></span>
+              <span class="act danger" title="删除配置"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.8 4.4h10.4M6.2 4.4V2.9h3.6v1.5M4 4.4l.7 8.7h6.6l.7-8.7"/></svg></span>
+            </div>
+          </div>
+          <div class="p-row opened">
+            <span class="p-kind sh">SH</span>
+            <div class="p-body">
+              <div class="p-name"><span class="name">PowerShell 7</span></div>
+              <div class="p-meta">本地终端 · PowerShell 7</div>
+            </div>
+            <div class="acts">
+              <span class="act" title="编辑配置"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M10.6 2.9l2.5 2.5-7.3 7.3-3.2.7.7-3.2z"/><path d="M9.4 4.1l2.5 2.5"/></svg></span>
+              <span class="act danger" title="删除配置"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.8 4.4h10.4M6.2 4.4V2.9h3.6v1.5M4 4.4l.7 8.7h6.6l.7-8.7"/></svg></span>
+            </div>
+          </div>
+          <div class="p-row">
+            <span class="p-kind com">COM</span>
+            <div class="p-body">
+              <div class="p-name"><span class="name">COM49</span></div>
+              <div class="p-meta">COM49 · 115200 · 8N1</div>
+            </div>
+            <div class="acts">
+              <span class="act" title="编辑配置"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M10.6 2.9l2.5 2.5-7.3 7.3-3.2.7.7-3.2z"/><path d="M9.4 4.1l2.5 2.5"/></svg></span>
+              <span class="act danger" title="删除配置"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.8 4.4h10.4M6.2 4.4V2.9h3.6v1.5M4 4.4l.7 8.7h6.6l.7-8.7"/></svg></span>
+            </div>
+          </div>
+          <div class="p-row">
+            <span class="p-kind ssh">SSH</span>
+            <div class="p-body">
+              <div class="p-name"><span class="name">wsl-ssh</span></div>
+              <div class="p-meta">SSH · js@127.0.0.1</div>
+            </div>
+            <div class="acts">
+              <span class="act" title="编辑配置"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M10.6 2.9l2.5 2.5-7.3 7.3-3.2.7.7-3.2z"/><path d="M9.4 4.1l2.5 2.5"/></svg></span>
+              <span class="act danger" title="删除配置"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.8 4.4h10.4M6.2 4.4V2.9h3.6v1.5M4 4.4l.7 8.7h6.6l.7-8.7"/></svg></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="sec-gap"></div>
+        <div class="sec-head">
+          <span class="sec-title">快捷发送</span>
+          <span class="sec-count">5</span>
+          <button class="sec-add" type="button">+</button>
+        </div>
+        <div class="m-list">
+          <div class="m-row">
+            <span class="m-name">vcap</span>
+            <span class="m-cmd">cat /proc/hdal/vcap/info</span>
+            <div class="acts"><span class="act"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M10.6 2.9l2.5 2.5-7.3 7.3-3.2.7.7-3.2z"/><path d="M9.4 4.1l2.5 2.5"/></svg></span><span class="act danger"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.8 4.4h10.4M6.2 4.4V2.9h3.6v1.5M4 4.4l.7 8.7h6.6l.7-8.7"/></svg></span></div>
+          </div>
+          <div class="m-row">
+            <span class="m-name">comm</span>
+            <span class="m-cmd">cat /proc/hdal/comm/info</span>
+            <div class="acts"><span class="act"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M10.6 2.9l2.5 2.5-7.3 7.3-3.2.7.7-3.2z"/><path d="M9.4 4.1l2.5 2.5"/></svg></span><span class="act danger"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.8 4.4h10.4M6.2 4.4V2.9h3.6v1.5M4 4.4l.7 8.7h6.6l.7-8.7"/></svg></span></div>
+          </div>
+          <div class="m-row">
+            <span class="m-name">venc</span>
+            <span class="m-cmd">cat /proc/hdal/venc/info</span>
+            <div class="acts"><span class="act"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M10.6 2.9l2.5 2.5-7.3 7.3-3.2.7.7-3.2z"/><path d="M9.4 4.1l2.5 2.5"/></svg></span><span class="act danger"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.8 4.4h10.4M6.2 4.4V2.9h3.6v1.5M4 4.4l.7 8.7h6.6l.7-8.7"/></svg></span></div>
+          </div>
+          <div class="m-row">
+            <span class="m-name">free</span>
+            <span class="m-cmd">free -h</span>
+            <div class="acts"><span class="act"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M10.6 2.9l2.5 2.5-7.3 7.3-3.2.7.7-3.2z"/><path d="M9.4 4.1l2.5 2.5"/></svg></span><span class="act danger"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.8 4.4h10.4M6.2 4.4V2.9h3.6v1.5M4 4.4l.7 8.7h6.6l.7-8.7"/></svg></span></div>
+          </div>
+          <div class="m-row loop">
+            <span class="m-name">vproc</span>
+            <span class="m-cmd">cat /proc/hdal/vprc/info</span>
+            <span class="m-loop">1s</span>
+            <div class="acts"><span class="act"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M10.6 2.9l2.5 2.5-7.3 7.3-3.2.7.7-3.2z"/><path d="M9.4 4.1l2.5 2.5"/></svg></span><span class="act danger"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.8 4.4h10.4M6.2 4.4V2.9h3.6v1.5M4 4.4l.7 8.7h6.6l.7-8.7"/></svg></span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="opt-note">去掉每项的卡片边框，悬停才浮出底色；快捷命令压成单行、按列对齐。<br>分区靠留白而非分割线，视觉噪音最低。</p>
+  </section>
+
+  <!-- ========== B ========== -->
+  <section class="option">
+    <div class="opt-head">
+      <span class="opt-tag">B</span>
+      <span class="opt-name">分组面板</span>
+    </div>
+    <div class="mock" data-theme="light">
+      <div class="sidebar">
+        <div class="sec-head">
+          <span class="sec-title">连接配置</span>
+          <span class="sec-count">5</span>
+          <button class="sec-add" type="button">+</button>
+        </div>
+        <div class="group">
+          <div class="p-row active">
+            <span class="badge sh">SH</span>
+            <div class="p-body">
+              <div class="p-name"><span class="name">WSL</span><span class="conn"></span></div>
+              <div class="p-meta">本地终端 · WSL</div>
+            </div>
+            <div class="acts">
+              <span class="act"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M10.6 2.9l2.5 2.5-7.3 7.3-3.2.7.7-3.2z"/><path d="M9.4 4.1l2.5 2.5"/></svg></span>
+              <span class="act danger"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.8 4.4h10.4M6.2 4.4V2.9h3.6v1.5M4 4.4l.7 8.7h6.6l.7-8.7"/></svg></span>
+            </div>
+          </div>
+          <div class="p-row hover">
+            <span class="badge com">COM</span>
+            <div class="p-body">
+              <div class="p-name"><span class="name">COM64</span></div>
+              <div class="p-meta">COM64 · 115200 · 8N1</div>
+            </div>
+            <div class="acts">
+              <span class="act"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M10.6 2.9l2.5 2.5-7.3 7.3-3.2.7.7-3.2z"/><path d="M9.4 4.1l2.5 2.5"/></svg></span>
+              <span class="act danger"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.8 4.4h10.4M6.2 4.4V2.9h3.6v1.5M4 4.4l.7 8.7h6.6l.7-8.7"/></svg></span>
+            </div>
+          </div>
+          <div class="p-row opened">
+            <span class="badge sh">SH</span>
+            <div class="p-body">
+              <div class="p-name"><span class="name">PowerShell 7</span></div>
+              <div class="p-meta">本地终端 · PowerShell 7</div>
+            </div>
+            <div class="acts">
+              <span class="act"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M10.6 2.9l2.5 2.5-7.3 7.3-3.2.7.7-3.2z"/><path d="M9.4 4.1l2.5 2.5"/></svg></span>
+              <span class="act danger"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.8 4.4h10.4M6.2 4.4V2.9h3.6v1.5M4 4.4l.7 8.7h6.6l.7-8.7"/></svg></span>
+            </div>
+          </div>
+          <div class="p-row">
+            <span class="badge com">COM</span>
+            <div class="p-body">
+              <div class="p-name"><span class="name">COM49</span></div>
+              <div class="p-meta">COM49 · 115200 · 8N1</div>
+            </div>
+            <div class="acts">
+              <span class="act"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M10.6 2.9l2.5 2.5-7.3 7.3-3.2.7.7-3.2z"/><path d="M9.4 4.1l2.5 2.5"/></svg></span>
+              <span class="act danger"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.8 4.4h10.4M6.2 4.4V2.9h3.6v1.5M4 4.4l.7 8.7h6.6l.7-8.7"/></svg></span>
+            </div>
+          </div>
+          <div class="p-row">
+            <span class="badge ssh">SSH</span>
+            <div class="p-body">
+              <div class="p-name"><span class="name">wsl-ssh</span></div>
+              <div class="p-meta">SSH · js@127.0.0.1</div>
+            </div>
+            <div class="acts">
+              <span class="act"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M10.6 2.9l2.5 2.5-7.3 7.3-3.2.7.7-3.2z"/><path d="M9.4 4.1l2.5 2.5"/></svg></span>
+              <span class="act danger"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.8 4.4h10.4M6.2 4.4V2.9h3.6v1.5M4 4.4l.7 8.7h6.6l.7-8.7"/></svg></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="sec-gap"></div>
+        <div class="sec-head">
+          <span class="sec-title">快捷发送</span>
+          <span class="sec-count">5</span>
+          <button class="sec-add" type="button">+</button>
+        </div>
+        <div class="group">
+          <div class="m-row">
+            <span class="m-name">vcap</span>
+            <span class="m-cmd">cat /proc/hdal/vcap/info</span>
+            <div class="acts"><span class="act"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M10.6 2.9l2.5 2.5-7.3 7.3-3.2.7.7-3.2z"/><path d="M9.4 4.1l2.5 2.5"/></svg></span><span class="act danger"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.8 4.4h10.4M6.2 4.4V2.9h3.6v1.5M4 4.4l.7 8.7h6.6l.7-8.7"/></svg></span></div>
+          </div>
+          <div class="m-row">
+            <span class="m-name">comm</span>
+            <span class="m-cmd">cat /proc/hdal/comm/info</span>
+            <div class="acts"><span class="act"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M10.6 2.9l2.5 2.5-7.3 7.3-3.2.7.7-3.2z"/><path d="M9.4 4.1l2.5 2.5"/></svg></span><span class="act danger"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.8 4.4h10.4M6.2 4.4V2.9h3.6v1.5M4 4.4l.7 8.7h6.6l.7-8.7"/></svg></span></div>
+          </div>
+          <div class="m-row">
+            <span class="m-name">venc</span>
+            <span class="m-cmd">cat /proc/hdal/venc/info</span>
+            <div class="acts"><span class="act"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M10.6 2.9l2.5 2.5-7.3 7.3-3.2.7.7-3.2z"/><path d="M9.4 4.1l2.5 2.5"/></svg></span><span class="act danger"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.8 4.4h10.4M6.2 4.4V2.9h3.6v1.5M4 4.4l.7 8.7h6.6l.7-8.7"/></svg></span></div>
+          </div>
+          <div class="m-row">
+            <span class="m-name">free</span>
+            <span class="m-cmd">free -h</span>
+            <div class="acts"><span class="act"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M10.6 2.9l2.5 2.5-7.3 7.3-3.2.7.7-3.2z"/><path d="M9.4 4.1l2.5 2.5"/></svg></span><span class="act danger"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.8 4.4h10.4M6.2 4.4V2.9h3.6v1.5M4 4.4l.7 8.7h6.6l.7-8.7"/></svg></span></div>
+          </div>
+          <div class="m-row loop">
+            <span class="m-name">vproc</span>
+            <span class="m-cmd">cat /proc/hdal/vprc/info</span>
+            <span class="m-loop">1s</span>
+            <div class="acts"><span class="act"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M10.6 2.9l2.5 2.5-7.3 7.3-3.2.7.7-3.2z"/><path d="M9.4 4.1l2.5 2.5"/></svg></span><span class="act danger"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.8 4.4h10.4M6.2 4.4V2.9h3.6v1.5M4 4.4l.7 8.7h6.6l.7-8.7"/></svg></span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="opt-note">每个分区收进一个容器，行间用细线分隔；类型保留淡色底标签。<br>比现状少一层边框，结构感更强，条目多时不显散。</p>
+  </section>
+
+  <!-- ========== C ========== -->
+  <section class="option">
+    <div class="opt-head">
+      <span class="opt-tag">C</span>
+      <span class="opt-name">极简导航</span>
+    </div>
+    <div class="mock" data-theme="light">
+      <div class="sidebar">
+        <div class="search">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="7.2" cy="7.2" r="4.2"/><path d="M10.4 10.4l3 3"/></svg>
+          <span class="ph">搜索连接或命令</span>
+          <span class="kbd">Ctrl K</span>
+        </div>
+
+        <div class="sec-head compact">
+          <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6l4 4 4-4"/></svg>
+          <span class="sec-title">连接配置</span>
+          <span class="sec-count">5</span>
+          <button class="sec-add" type="button">+</button>
+        </div>
+        <div class="p-list">
+          <div class="c-row active">
+            <span class="c-kind sh">SH</span>
+            <span class="c-name"><span>WSL</span><span class="conn"></span></span>
+            <span class="c-meta">WSL</span>
+            <div class="acts"><span class="act"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M10.6 2.9l2.5 2.5-7.3 7.3-3.2.7.7-3.2z"/><path d="M9.4 4.1l2.5 2.5"/></svg></span><span class="act danger"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.8 4.4h10.4M6.2 4.4V2.9h3.6v1.5M4 4.4l.7 8.7h6.6l.7-8.7"/></svg></span></div>
+          </div>
+          <div class="c-row hover">
+            <span class="c-kind com">COM</span>
+            <span class="c-name"><span>COM64</span></span>
+            <span class="c-meta">115200 8N1</span>
+            <div class="acts"><span class="act"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M10.6 2.9l2.5 2.5-7.3 7.3-3.2.7.7-3.2z"/><path d="M9.4 4.1l2.5 2.5"/></svg></span><span class="act danger"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.8 4.4h10.4M6.2 4.4V2.9h3.6v1.5M4 4.4l.7 8.7h6.6l.7-8.7"/></svg></span></div>
+          </div>
+          <div class="c-row opened">
+            <span class="c-kind sh">SH</span>
+            <span class="c-name"><span>PowerShell 7</span></span>
+            <span class="c-meta">PS 7</span>
+            <div class="acts"><span class="act"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M10.6 2.9l2.5 2.5-7.3 7.3-3.2.7.7-3.2z"/><path d="M9.4 4.1l2.5 2.5"/></svg></span><span class="act danger"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.8 4.4h10.4M6.2 4.4V2.9h3.6v1.5M4 4.4l.7 8.7h6.6l.7-8.7"/></svg></span></div>
+          </div>
+          <div class="c-row">
+            <span class="c-kind com">COM</span>
+            <span class="c-name"><span>COM49</span></span>
+            <span class="c-meta">115200 8N1</span>
+            <div class="acts"><span class="act"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M10.6 2.9l2.5 2.5-7.3 7.3-3.2.7.7-3.2z"/><path d="M9.4 4.1l2.5 2.5"/></svg></span><span class="act danger"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.8 4.4h10.4M6.2 4.4V2.9h3.6v1.5M4 4.4l.7 8.7h6.6l.7-8.7"/></svg></span></div>
+          </div>
+          <div class="c-row">
+            <span class="c-kind ssh">SSH</span>
+            <span class="c-name"><span>wsl-ssh</span></span>
+            <span class="c-meta">js@127.0.0.1</span>
+            <div class="acts"><span class="act"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M10.6 2.9l2.5 2.5-7.3 7.3-3.2.7.7-3.2z"/><path d="M9.4 4.1l2.5 2.5"/></svg></span><span class="act danger"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.8 4.4h10.4M6.2 4.4V2.9h3.6v1.5M4 4.4l.7 8.7h6.6l.7-8.7"/></svg></span></div>
+          </div>
+        </div>
+
+        <div class="sec-gap"></div>
+        <div class="sec-head compact">
+          <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6l4 4 4-4"/></svg>
+          <span class="sec-title">快捷发送</span>
+          <span class="sec-count">5</span>
+          <button class="sec-add" type="button">+</button>
+        </div>
+        <div class="m-list">
+          <div class="m-row">
+            <span class="m-name">vcap</span>
+            <span class="m-cmd">cat /proc/hdal/vcap/info</span>
+            <div class="acts"><span class="act"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M10.6 2.9l2.5 2.5-7.3 7.3-3.2.7.7-3.2z"/><path d="M9.4 4.1l2.5 2.5"/></svg></span><span class="act danger"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.8 4.4h10.4M6.2 4.4V2.9h3.6v1.5M4 4.4l.7 8.7h6.6l.7-8.7"/></svg></span></div>
+          </div>
+          <div class="m-row">
+            <span class="m-name">comm</span>
+            <span class="m-cmd">cat /proc/hdal/comm/info</span>
+            <div class="acts"><span class="act"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M10.6 2.9l2.5 2.5-7.3 7.3-3.2.7.7-3.2z"/><path d="M9.4 4.1l2.5 2.5"/></svg></span><span class="act danger"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.8 4.4h10.4M6.2 4.4V2.9h3.6v1.5M4 4.4l.7 8.7h6.6l.7-8.7"/></svg></span></div>
+          </div>
+          <div class="m-row">
+            <span class="m-name">venc</span>
+            <span class="m-cmd">cat /proc/hdal/venc/info</span>
+            <div class="acts"><span class="act"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M10.6 2.9l2.5 2.5-7.3 7.3-3.2.7.7-3.2z"/><path d="M9.4 4.1l2.5 2.5"/></svg></span><span class="act danger"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.8 4.4h10.4M6.2 4.4V2.9h3.6v1.5M4 4.4l.7 8.7h6.6l.7-8.7"/></svg></span></div>
+          </div>
+          <div class="m-row">
+            <span class="m-name">free</span>
+            <span class="m-cmd">free -h</span>
+            <div class="acts"><span class="act"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M10.6 2.9l2.5 2.5-7.3 7.3-3.2.7.7-3.2z"/><path d="M9.4 4.1l2.5 2.5"/></svg></span><span class="act danger"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.8 4.4h10.4M6.2 4.4V2.9h3.6v1.5M4 4.4l.7 8.7h6.6l.7-8.7"/></svg></span></div>
+          </div>
+          <div class="m-row loop">
+            <span class="m-name">vproc</span>
+            <span class="m-cmd">cat /proc/hdal/vprc/info</span>
+            <span class="m-loop">1s</span>
+            <div class="acts"><span class="act"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M10.6 2.9l2.5 2.5-7.3 7.3-3.2.7.7-3.2z"/><path d="M9.4 4.1l2.5 2.5"/></svg></span><span class="act danger"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.8 4.4h10.4M6.2 4.4V2.9h3.6v1.5M4 4.4l.7 8.7h6.6l.7-8.7"/></svg></span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="opt-note">顶部加搜索，连接与命令全部单行，详细参数收进右侧淡字。<br>信息最紧凑、一屏可见最多条目，适合常用命令多的人。</p>
+  </section>
+
+</main>
+
+<p class="legend"><b>示意状态</b>　WSL：当前标签已连接　·　PowerShell 7：后台标签打开　·　COM64：悬停　·　vproc：循环发送</p>
+
+<script>
+  const mocks = document.querySelectorAll(".mock");
+  const lightBtn = document.getElementById("lightBtn");
+  const darkBtn = document.getElementById("darkBtn");
+  function setTheme(theme) {
+    mocks.forEach((mock) => mock.setAttribute("data-theme", theme));
+    lightBtn.classList.toggle("on", theme === "light");
+    darkBtn.classList.toggle("on", theme === "dark");
+  }
+  lightBtn.addEventListener("click", () => setTheme("light"));
+  darkBtn.addEventListener("click", () => setTheme("dark"));
+</script>
+</body>
+</html>
