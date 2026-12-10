@@ -207,14 +207,6 @@ pub fn card() -> Color32 {
     }
 }
 
-pub fn card_hover() -> Color32 {
-    if light_ui() {
-        Color32::from_rgba_unmultiplied(15, 23, 42, 14)
-    } else {
-        Color32::from_white_alpha(11)
-    }
-}
-
 pub fn hover() -> Color32 {
     if light_ui() {
         Color32::from_rgba_unmultiplied(15, 23, 42, 13)
@@ -260,22 +252,6 @@ pub fn accent_stroke() -> Color32 {
         Color32::from_rgba_unmultiplied(47, 125, 66, 90)
     } else {
         Color32::from_rgba_premultiplied(0x56, 0x6e, 0x44, 90)
-    }
-}
-
-pub fn sky_tint() -> Color32 {
-    if light_ui() {
-        Color32::from_rgba_unmultiplied(1, 132, 188, 20)
-    } else {
-        Color32::from_rgba_premultiplied(0x0d, 0x1c, 0x24, 26)
-    }
-}
-
-pub fn sky_stroke() -> Color32 {
-    if light_ui() {
-        Color32::from_rgba_unmultiplied(1, 132, 188, 90)
-    } else {
-        Color32::from_rgba_premultiplied(0x3d, 0x56, 0x6b, 90)
     }
 }
 

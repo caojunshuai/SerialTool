@@ -1,7 +1,4 @@
-use eframe::egui;
 use serial_core::Profile;
-
-use crate::theme;
 
 pub(crate) fn shell_label(profile: &Profile) -> String {
     let options = profile.shell.clone().unwrap_or_default();
@@ -27,30 +24,32 @@ pub(crate) fn status_target(profile: &Profile) -> String {
     }
 }
 
-pub(crate) fn profile_subtitle(profile: &Profile) -> String {
+/// 配置行第二行的固定内容：字段只由类型决定，不因名称重复而省略。
+pub(crate) fn profile_meta(profile: &Profile) -> String {
     match profile.kind.as_str() {
-        "shell" => format!("本地终端 · {}", shell_label(profile)),
-        "ssh" => format!("SSH · {}", profile.port_name),
-        _ => format!(
-            "{} · {} · {}{}{}",
+        "shell" => format!("Shell · {}", shell_label(profile)),
+        "ssh" => {
             if profile.port_name.is_empty() {
+                "未设置目标".into()
+            } else {
+                profile.port_name.clone()
+            }
+        }
+        _ => {
+            let port = if profile.port_name.is_empty() {
                 "未选择端口"
             } else {
                 profile.port_name.as_str()
-            },
-            profile.baud_rate,
-            profile.data_bits,
-            parity_letter(&profile.parity),
-            profile.stop_bits
-        ),
-    }
-}
-
-pub(crate) fn kind_badge(profile: &Profile) -> (&'static str, egui::Color32) {
-    match profile.kind.as_str() {
-        "shell" => ("SH", theme::amber()),
-        "ssh" => ("SSH", theme::sky()),
-        _ => ("COM", theme::accent()),
+            };
+            format!(
+                "{} · {} · {}{}{}",
+                port,
+                profile.baud_rate,
+                profile.data_bits,
+                parity_letter(&profile.parity),
+                profile.stop_bits
+            )
+        }
     }
 }
 

@@ -1,13 +1,18 @@
 use eframe::egui::{self, Color32, RichText, Stroke};
 use serial_core::{Macro, Profile};
 
-use crate::labels::{kind_badge, profile_subtitle};
+use crate::labels::profile_meta;
 use crate::theme;
 use crate::views::widgets::tooltip;
 
-const CARD_ICON: f32 = 18.0;
+const CARD_ICON: f32 = 20.0;
 /// 悬停操作区宽度：编辑 + 1px 间隙 + 删除
 const CARD_ACTIONS_WIDTH: f32 = CARD_ICON * 2.0 + 1.0;
+const ROW_RADIUS: f32 = 7.0;
+/// 快捷命令名称列，命令预览从固定位置开始。
+const NAME_COLUMN: f32 = 46.0;
+const LOOP_TAG_WIDTH: f32 = 36.0;
+const HEX_TAG_WIDTH: f32 = 24.0;
 
 #[derive(Clone, Copy)]
 enum CardAction {
@@ -46,10 +51,10 @@ fn card_icon_button(
     let center = rect.center();
     match action {
         CardAction::Edit => {
-            let tip = egui::pos2(center.x - 4.4, center.y + 4.4);
-            let start = egui::pos2(center.x - 2.4, center.y + 2.4);
-            let end = egui::pos2(center.x + 3.8, center.y - 3.8);
-            let offset = egui::vec2(1.5, 1.5);
+            let tip = egui::pos2(center.x - 4.8, center.y + 4.8);
+            let start = egui::pos2(center.x - 2.6, center.y + 2.6);
+            let end = egui::pos2(center.x + 4.2, center.y - 4.2);
+            let offset = egui::vec2(1.6, 1.6);
             painter.add(egui::Shape::convex_polygon(
                 vec![
                     start + offset,
@@ -67,25 +72,25 @@ fn card_icon_button(
             ));
         }
         CardAction::Delete => {
-            let top = center.y - 4.2;
+            let top = center.y - 4.6;
             painter.line_segment(
                 [
-                    egui::pos2(center.x - 4.2, top),
-                    egui::pos2(center.x + 4.2, top),
+                    egui::pos2(center.x - 4.6, top),
+                    egui::pos2(center.x + 4.6, top),
                 ],
                 stroke,
             );
             painter.line_segment(
                 [
-                    egui::pos2(center.x - 1.6, top - 1.6),
-                    egui::pos2(center.x + 1.6, top - 1.6),
+                    egui::pos2(center.x - 1.7, top - 1.7),
+                    egui::pos2(center.x + 1.7, top - 1.7),
                 ],
                 stroke,
             );
             painter.rect_stroke(
                 egui::Rect::from_min_max(
-                    egui::pos2(center.x - 3.2, top + 1.2),
-                    egui::pos2(center.x + 3.2, center.y + 4.6),
+                    egui::pos2(center.x - 3.5, top + 1.3),
+                    egui::pos2(center.x + 3.5, center.y + 5.0),
                 ),
                 egui::CornerRadius::same(1),
                 stroke,
@@ -93,15 +98,15 @@ fn card_icon_button(
             );
             painter.line_segment(
                 [
-                    egui::pos2(center.x - 1.2, top + 2.6),
-                    egui::pos2(center.x - 1.2, center.y + 3.0),
+                    egui::pos2(center.x - 1.3, top + 2.8),
+                    egui::pos2(center.x - 1.3, center.y + 3.4),
                 ],
                 stroke,
             );
             painter.line_segment(
                 [
-                    egui::pos2(center.x + 1.2, top + 2.6),
-                    egui::pos2(center.x + 1.2, center.y + 3.0),
+                    egui::pos2(center.x + 1.3, top + 2.8),
+                    egui::pos2(center.x + 1.3, center.y + 3.4),
                 ],
                 stroke,
             );
@@ -110,10 +115,28 @@ fn card_icon_button(
     tooltip(response, hint).clicked()
 }
 
+/// 左侧对齐的定宽文本；`Label` 直接 add_sized 会居中，这里显式建左对齐容器。
+fn row_label(ui: &mut egui::Ui, width: f32, height: f32, text: RichText) -> egui::Response {
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, height),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.add(
+                egui::Label::new(text)
+                    .truncate()
+                    .sense(egui::Sense::click()),
+            )
+        },
+    )
+    .inner
+}
+
+/// 配置行：双行紧凑布局，无类型徽标。当前标签白底 + 左侧绿条，后台标签只留淡灰细条。
 pub(crate) fn profile_card(
     ui: &mut egui::Ui,
     profile: &Profile,
     connected: bool,
+    active: bool,
     opened: bool,
 ) -> (bool, bool, bool) {
     let mut open = false;
@@ -123,70 +146,63 @@ pub(crate) fn profile_card(
     let frame = egui::Frame::new()
         .fill(Color32::TRANSPARENT)
         .stroke(Stroke::NONE)
-        .corner_radius(8.0)
-        .inner_margin(egui::Margin::symmetric(12, 4));
+        .corner_radius(ROW_RADIUS)
+        .inner_margin(egui::Margin::symmetric(9, 2));
     let bg = ui.painter().add(egui::Shape::Noop);
     let frame_response = ui
         .push_id(("profile-card", &profile.id), |ui| {
             ui.set_width(ui.available_width());
             frame.show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.spacing_mut().item_spacing.y = 1.0;
+                ui.spacing_mut().item_spacing.y = 0.0;
                 ui.horizontal(|ui| {
-                    let (badge, badge_color) = kind_badge(profile);
-                    ui.label(
-                        RichText::new(badge)
-                            .size(9.0)
-                            .monospace()
-                            .color(badge_color),
-                    );
-                    let name = ui.add(
-                        egui::Label::new(
-                            RichText::new(if profile.name.is_empty() {
-                                profile.port_name.as_str()
-                            } else {
-                                profile.name.as_str()
-                            })
-                            .size(13.0)
-                            .color(theme::text()),
-                        )
-                        .sense(egui::Sense::click()),
+                    ui.spacing_mut().item_spacing.x = 7.0;
+                    let mut reserve = CARD_ACTIONS_WIDTH + 7.0;
+                    if connected {
+                        reserve += 15.0;
+                    }
+                    let name_width = (ui.available_width() - reserve).max(40.0);
+                    let name = row_label(
+                        ui,
+                        name_width,
+                        16.0,
+                        RichText::new(if profile.name.is_empty() {
+                            profile.port_name.as_str()
+                        } else {
+                            profile.name.as_str()
+                        })
+                        .size(12.5)
+                        .color(theme::text()),
                     );
                     if name.clicked() {
                         open = true;
                     }
                     if connected {
-                        let (rect, _) = ui.allocate_exact_size(
-                            egui::vec2(8.0, 8.0),
-                            egui::Sense::hover(),
-                        );
-                        ui.painter().circle_filled(
-                            rect.center(),
-                            3.5,
-                            theme::accent(),
-                        );
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+                        ui.painter().circle_filled(rect.center(), 2.5, theme::accent());
                     }
-                    ui.with_layout(
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(ui.available_width(), 16.0),
                         egui::Layout::right_to_left(egui::Align::Center),
                         |ui| {
                             // 只占位不绘制；悬停时再在占位区里画编辑/删除。
                             let (rect, _) = ui.allocate_exact_size(
-                                egui::vec2(CARD_ACTIONS_WIDTH, CARD_ICON),
+                                egui::vec2(CARD_ACTIONS_WIDTH, 16.0),
                                 egui::Sense::hover(),
                             );
                             slot = rect;
                         },
                     );
                 });
-                let details = ui.add(
-                    egui::Label::new(
-                        RichText::new(profile_subtitle(profile))
-                            .size(11.0)
-                            .monospace()
-                            .color(theme::text_faint()),
-                    )
-                    .truncate()
-                    .sense(egui::Sense::click()),
+                let details = row_label(
+                    ui,
+                    ui.available_width(),
+                    14.0,
+                    RichText::new(profile_meta(profile))
+                        .size(10.5)
+                        .monospace()
+                        .color(theme::text_faint()),
                 );
                 if details.clicked() {
                     open = true;
@@ -197,23 +213,41 @@ pub(crate) fn profile_card(
         })
         .inner;
 
-    let (fill, stroke_color) = if opened {
-        (theme::accent_tint(), theme::accent_stroke())
+    let (fill, stroke_color) = if active {
+        (theme::elevated(), theme::line_soft())
     } else if frame_response.hovered() {
-        (theme::card_hover(), theme::line())
+        (theme::hover(), Color32::TRANSPARENT)
     } else {
-        (theme::card(), theme::line_soft())
+        (Color32::TRANSPARENT, Color32::TRANSPARENT)
     };
-    ui.painter().set(
-        bg,
-        egui::epaint::RectShape::new(
-            frame_response.rect,
-            8.0,
-            fill,
-            Stroke::new(1.0_f32, stroke_color),
-            egui::StrokeKind::Inside,
-        ),
-    );
+    if fill != Color32::TRANSPARENT || stroke_color != Color32::TRANSPARENT {
+        ui.painter().set(
+            bg,
+            egui::epaint::RectShape::new(
+                frame_response.rect,
+                ROW_RADIUS,
+                fill,
+                Stroke::new(1.0_f32, stroke_color),
+                egui::StrokeKind::Inside,
+            ),
+        );
+    }
+    if active || opened {
+        let color = if active {
+            theme::accent()
+        } else {
+            theme::muted().gamma_multiply(0.7)
+        };
+        let height = if active { 22.0 } else { 15.0 };
+        let bar = egui::Rect::from_center_size(
+            egui::pos2(
+                frame_response.rect.left() + 1.5,
+                frame_response.rect.center().y,
+            ),
+            egui::vec2(2.0, height),
+        );
+        ui.painter().rect_filled(bar, 1.0, color);
+    }
 
     if !slot.is_negative() && ui.rect_contains_pointer(frame_response.rect) {
         let (edit_rect, delete_rect) = card_action_rects(slot);
@@ -246,6 +280,16 @@ pub(crate) fn profile_card(
     (false, edit, delete)
 }
 
+/// 循环间隔显示成 1s / 500ms 这类短写法。
+fn loop_label(ms: u64) -> String {
+    if ms >= 1000 && ms % 1000 == 0 {
+        format!("{}s", ms / 1000)
+    } else {
+        format!("{ms}ms")
+    }
+}
+
+/// 快捷命令行：单行，名称定宽，命令预览从同一列开始。
 pub(crate) fn macro_card(
     ui: &mut egui::Ui,
     item: &Macro,
@@ -259,66 +303,85 @@ pub(crate) fn macro_card(
     let frame = egui::Frame::new()
         .fill(Color32::TRANSPARENT)
         .stroke(Stroke::NONE)
-        .corner_radius(8.0)
-        .inner_margin(egui::Margin::symmetric(12, 4));
+        .corner_radius(5.0)
+        .inner_margin(egui::Margin::symmetric(9, 2));
     let bg = ui.painter().add(egui::Shape::Noop);
+    let preview: String = item
+        .payload
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let preview: String = preview.chars().take(60).collect();
     let frame_response = ui
         .push_id(("macro-card", &item.id), |ui| {
             ui.set_width(ui.available_width());
             frame.show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.spacing_mut().item_spacing.y = 1.0;
                 ui.horizontal(|ui| {
-                    let name = ui.add(
-                        egui::Label::new(
-                            RichText::new(&item.name)
-                                .size(13.0)
-                                .color(theme::text()),
-                        )
-                        .sense(egui::Sense::click()),
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let name = row_label(
+                        ui,
+                        NAME_COLUMN,
+                        16.0,
+                        RichText::new(&item.name).size(11.5).color(theme::text()),
                     );
                     if name.clicked() {
                         send = true;
                     }
-                    let (label, color) = if item.format == "hex" {
-                        ("HEX", theme::amber())
-                    } else {
-                        ("TEXT", theme::muted())
-                    };
-                    ui.label(RichText::new(label).size(10.5).color(color));
-                    if let Some(ms) = item.loop_ms {
-                        ui.label(
-                            RichText::new(format!("{ms}ms"))
-                                .size(10.5)
-                                .color(theme::sky()),
-                        );
+                    let mut reserve = CARD_ACTIONS_WIDTH + 8.0;
+                    if item.loop_ms.is_some() {
+                        reserve += LOOP_TAG_WIDTH + 8.0;
                     }
-                    ui.with_layout(
+                    if item.format == "hex" {
+                        reserve += HEX_TAG_WIDTH + 8.0;
+                    }
+                    let command_width = (ui.available_width() - reserve).max(40.0);
+                    let command = tooltip(
+                        row_label(
+                            ui,
+                            command_width,
+                            16.0,
+                            RichText::new(preview.clone())
+                                .size(10.5)
+                                .monospace()
+                                .color(theme::text_faint()),
+                        ),
+                        &preview,
+                    );
+                    if command.clicked() {
+                        send = true;
+                    }
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(ui.available_width(), 16.0),
                         egui::Layout::right_to_left(egui::Align::Center),
                         |ui| {
-                            // 编辑/删除只占位，悬停时再画；循环开关保持常显。
+                            // 编辑/删除只占位，悬停时再画；循环与 HEX 标记保持常显。
                             let (rect, _) = ui.allocate_exact_size(
-                                egui::vec2(CARD_ACTIONS_WIDTH, CARD_ICON),
+                                egui::vec2(CARD_ACTIONS_WIDTH, 16.0),
                                 egui::Sense::hover(),
                             );
                             slot = rect;
-                            if item.loop_ms.is_some() {
-                                let button = ui.add(
-                                    egui::Button::new(
-                                        RichText::new(if looping { "停止" } else { "循环" })
-                                            .size(11.5)
-                                            .color(if looping {
-                                                theme::sky()
-                                            } else {
-                                                theme::text_faint()
-                                            }),
-                                    )
-                                    .small()
-                                    .fill(Color32::TRANSPARENT)
-                                    .stroke(Stroke::NONE),
+                            if let Some(ms) = item.loop_ms {
+                                let (tag, tag_response) = ui.allocate_exact_size(
+                                    egui::vec2(LOOP_TAG_WIDTH, 16.0),
+                                    egui::Sense::click(),
+                                );
+                                if tag_response.hovered() {
+                                    ui.painter().rect_filled(tag, 4.0, theme::press());
+                                }
+                                ui.painter().text(
+                                    tag.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    loop_label(ms),
+                                    egui::FontId::monospace(9.5),
+                                    if looping {
+                                        theme::amber()
+                                    } else {
+                                        theme::text_faint()
+                                    },
                                 );
                                 if tooltip(
-                                    button,
+                                    tag_response,
                                     if looping { "停止循环" } else { "循环发送" },
                                 )
                                 .clicked()
@@ -326,28 +389,22 @@ pub(crate) fn macro_card(
                                     toggle_loop = true;
                                 }
                             }
+                            if item.format == "hex" {
+                                let (tag, _) = ui.allocate_exact_size(
+                                    egui::vec2(HEX_TAG_WIDTH, 16.0),
+                                    egui::Sense::hover(),
+                                );
+                                ui.painter().text(
+                                    tag.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    "HEX",
+                                    egui::FontId::monospace(9.5),
+                                    theme::amber(),
+                                );
+                            }
                         },
                     );
                 });
-                let preview: String = item
-                    .payload
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                let preview: String = preview.chars().take(60).collect();
-                let preview = ui.add(
-                    egui::Label::new(
-                        RichText::new(preview)
-                            .size(11.0)
-                            .monospace()
-                            .color(theme::text_faint()),
-                    )
-                    .truncate()
-                    .sense(egui::Sense::click()),
-                );
-                if preview.clicked() {
-                    send = true;
-                }
             })
             .response
             .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -355,22 +412,34 @@ pub(crate) fn macro_card(
         .inner;
 
     let (fill, stroke_color) = if looping {
-        (theme::sky_tint(), theme::sky_stroke())
+        (theme::amber_tint(), Color32::TRANSPARENT)
     } else if frame_response.hovered() {
-        (theme::card_hover(), theme::line())
+        (theme::hover(), Color32::TRANSPARENT)
     } else {
-        (theme::card(), theme::line_soft())
+        (Color32::TRANSPARENT, Color32::TRANSPARENT)
     };
-    ui.painter().set(
-        bg,
-        egui::epaint::RectShape::new(
-            frame_response.rect,
-            8.0,
-            fill,
-            Stroke::new(1.0_f32, stroke_color),
-            egui::StrokeKind::Inside,
-        ),
-    );
+    if fill != Color32::TRANSPARENT {
+        ui.painter().set(
+            bg,
+            egui::epaint::RectShape::new(
+                frame_response.rect,
+                5.0,
+                fill,
+                Stroke::new(1.0_f32, stroke_color),
+                egui::StrokeKind::Inside,
+            ),
+        );
+    }
+    if looping {
+        let bar = egui::Rect::from_center_size(
+            egui::pos2(
+                frame_response.rect.left() + 1.5,
+                frame_response.rect.center().y,
+            ),
+            egui::vec2(2.0, 12.0),
+        );
+        ui.painter().rect_filled(bar, 1.0, theme::amber());
+    }
 
     if !slot.is_negative() && ui.rect_contains_pointer(frame_response.rect) {
         let (edit_rect, delete_rect) = card_action_rects(slot);
@@ -402,4 +471,3 @@ pub(crate) fn macro_card(
     }
     (false, edit, delete, toggle_loop)
 }
-

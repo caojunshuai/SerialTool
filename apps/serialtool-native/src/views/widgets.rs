@@ -262,30 +262,30 @@ pub(crate) fn section_header(ui: &mut egui::Ui, title: &str, count: usize) -> bo
         egui::vec2(width, 34.0),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
-            ui.add_space(14.0);
-            ui.label(RichText::new(title).size(13.0).color(theme::text_dim()));
-            let pill = egui::Frame::new()
-                .fill(theme::card())
-                .corner_radius(5.0)
-                .inner_margin(egui::Margin::symmetric(6, 1));
-            pill.show(ui, |ui| {
-                ui.label(
-                    RichText::new(count.to_string())
-                        .size(11.0)
-                        .monospace()
-                        .color(theme::text_faint()),
-                );
-            });
+            ui.spacing_mut().item_spacing.x = 7.0;
+            ui.add_space(8.0);
+            ui.label(RichText::new(title).size(12.0).color(theme::text_dim()));
+            ui.label(
+                RichText::new(count.to_string())
+                    .size(10.0)
+                    .monospace()
+                    .color(theme::text_faint()),
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_space(10.0);
-                let text = RichText::new("+").size(16.0).color(theme::text_faint());
-                let button = ui.add(
-                    egui::Button::new(text)
-                        .fill(Color32::TRANSPARENT)
-                        .stroke(Stroke::NONE)
-                        .min_size(egui::vec2(26.0, 26.0)),
+                ui.add_space(5.0);
+                let (rect, response) =
+                    ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::click());
+                if response.hovered() {
+                    ui.painter().rect_filled(rect, 5.0, theme::hover());
+                }
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "+",
+                    FontId::new(16.0, FontFamily::Proportional),
+                    theme::text_faint(),
                 );
-                if tooltip(button, "新增").clicked() {
+                if tooltip(response, "新增").clicked() {
                     add = true;
                 }
             });

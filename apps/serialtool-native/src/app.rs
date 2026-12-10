@@ -410,7 +410,11 @@ impl eframe::App for App {
                 .default_width(self.sidebar_width)
                 .min_width(SIDEBAR_MIN)
                 .max_width(SIDEBAR_MAX)
-                .frame(egui::Frame::new().fill(theme::sidebar()))
+                .frame(
+                    egui::Frame::new()
+                        .fill(theme::sidebar())
+                        .inner_margin(egui::Margin::symmetric(8, 0)),
+                )
                 .show(ctx, |ui| {
                     self.sidebar(ui);
                 });

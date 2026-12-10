@@ -303,6 +303,10 @@ impl App {
 
         // 侧栏顶到窗口最上面：分组头和标签行同为 34px，中心自然对齐。
         let profile_max = (ui.available_height() * 0.6).max(140.0);
+        let active_id = self
+            .tabs
+            .get(self.active)
+            .map(|tab| tab.profile.id.clone());
         if section_header(ui, "连接配置", self.profiles.len()) {
             create = true;
         }
@@ -312,14 +316,15 @@ impl App {
             .max_height(profile_max)
             .auto_shrink([false, true])
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 4.0;
+                ui.spacing_mut().item_spacing.y = 2.0;
                 ui.add_space(2.0);
                 for profile in &self.profiles {
                     let tab = self.tabs.iter().find(|tab| tab.profile.id == profile.id);
                     let connected = tab.map(|tab| tab.session.is_some()).unwrap_or(false);
                     let opened = tab.is_some();
+                    let active = active_id.as_deref() == Some(profile.id.as_str());
                     let (clicked, edit_clicked, delete_clicked) =
-                        profile_card(ui, profile, connected, opened);
+                        profile_card(ui, profile, connected, active, opened);
                     if edit_clicked {
                         edit = Some(profile.id.clone());
                     } else if delete_clicked {
@@ -333,9 +338,7 @@ impl App {
                 }
             });
 
-        ui.add_space(6.0);
-        ui.separator();
-        ui.add_space(2.0);
+        ui.add_space(12.0);
         if section_header(ui, "快捷发送", self.macros.len()) {
             macro_create = true;
         }
@@ -345,7 +348,7 @@ impl App {
             .max_height(macro_max)
             .auto_shrink([false, true])
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 4.0;
+                ui.spacing_mut().item_spacing.y = 1.0;
                 ui.add_space(2.0);
                 for (index, item) in self.macros.iter().enumerate() {
                     let looping = self.looping_macro.as_deref() == Some(item.id.as_str());
