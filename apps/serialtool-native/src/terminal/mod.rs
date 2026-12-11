@@ -445,6 +445,10 @@ impl TerminalView {
         if std::mem::take(&mut self.focus_pending) {
             response.request_focus();
         }
+        // egui 不会因为点击就自动授予焦点，点回终端要自己把焦点拿回来
+        if response.clicked() || response.drag_started() {
+            response.request_focus();
+        }
         if response.has_focus() {
             ui.memory_mut(|memory| {
                 memory.set_focus_lock_filter(

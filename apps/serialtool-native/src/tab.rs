@@ -443,16 +443,21 @@ impl Tab {
             if submit {
                 self.send_current();
                 response.request_focus();
-            } else if response.has_focus() && !composing {
-                let up = ui.input(|input| input.key_pressed(egui::Key::ArrowUp));
-                let down = ui.input(|input| input.key_pressed(egui::Key::ArrowDown));
-                let escape = ui.input(|input| input.key_pressed(egui::Key::Escape));
-                if up {
-                    self.history_step(1);
-                } else if down {
-                    self.history_step(-1);
-                } else if escape {
+            } else {
+                // egui 会在帧首就用 Escape 让输入框失焦，这里要用 lost_focus 判断
+                let escape = !composing
+                    && response.lost_focus()
+                    && ui.input(|input| input.key_pressed(egui::Key::Escape));
+                if escape {
                     self.terminal.request_focus();
+                } else if response.has_focus() && !composing {
+                    let up = ui.input(|input| input.key_pressed(egui::Key::ArrowUp));
+                    let down = ui.input(|input| input.key_pressed(egui::Key::ArrowDown));
+                    if up {
+                        self.history_step(1);
+                    } else if down {
+                        self.history_step(-1);
+                    }
                 }
             }
 
@@ -636,31 +641,33 @@ impl Tab {
                     .latest_pos()
                     .is_none_or(|pos| !panel.contains(pos))
         });
-        if response.has_focus() {
-            let escape = !composing && ui.input(|input| input.key_pressed(egui::Key::Escape));
-            if escape {
-                ui.input_mut(|input| {
-                    input.consume_key(egui::Modifiers::NONE, egui::Key::Escape);
-                });
-                self.search.open = false;
-                self.search_focus = false;
-                self.search.reset();
-                response.surrender_focus();
-                self.terminal.request_focus();
-            } else if pressed_outside {
-                response.surrender_focus();
+        // egui 会在帧首就用 Escape 让输入框失焦（TextEdit 的焦点锁不含 Escape），
+        // 单行输入框的 Enter 也会主动交出焦点，所以这两个键不能以
+        // response.has_focus() 为前提判断。
+        let (enter, shift, escape) = ui.input(|input| {
+            (
+                input.key_pressed(egui::Key::Enter),
+                input.modifiers.shift,
+                input.key_pressed(egui::Key::Escape),
+            )
+        });
+        if !composing && escape {
+            ui.input_mut(|input| {
+                input.consume_key(egui::Modifiers::NONE, egui::Key::Escape);
+            });
+            self.search.open = false;
+            self.search_focus = false;
+            self.search.reset();
+            self.terminal.request_focus();
+        } else if !composing && enter && (response.has_focus() || response.lost_focus()) {
+            response.request_focus();
+            if self.search.needs_refresh() {
+                self.refresh_search(ui.ctx(), true);
             } else {
-                let (enter, shift) =
-                    ui.input(|input| (input.key_pressed(egui::Key::Enter), input.modifiers.shift));
-                if enter && !composing {
-                    response.request_focus();
-                    if self.search.needs_refresh() {
-                        self.refresh_search(ui.ctx(), true);
-                    } else {
-                        self.step_search(ui.ctx(), shift);
-                    }
-                }
+                self.step_search(ui.ctx(), shift);
             }
+        } else if response.has_focus() && pressed_outside {
+            response.surrender_focus();
         }
     }
 }
