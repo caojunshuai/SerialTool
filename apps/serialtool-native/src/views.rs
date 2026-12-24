@@ -316,7 +316,7 @@ impl App {
             .max_height(profile_max)
             .auto_shrink([false, true])
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.spacing_mut().item_spacing.y = 1.0;
                 ui.add_space(2.0);
                 for profile in &self.profiles {
                     let tab = self.tabs.iter().find(|tab| tab.profile.id == profile.id);

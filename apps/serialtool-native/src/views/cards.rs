@@ -8,7 +8,9 @@ use crate::views::widgets::tooltip;
 const CARD_ICON: f32 = 20.0;
 /// 悬停操作区宽度：编辑 + 1px 间隙 + 删除
 const CARD_ACTIONS_WIDTH: f32 = CARD_ICON * 2.0 + 1.0;
-const ROW_RADIUS: f32 = 7.0;
+const ROW_RADIUS: f32 = 6.0;
+const PROFILE_NAME_HEIGHT: f32 = 15.0;
+const PROFILE_META_HEIGHT: f32 = 14.5;
 /// 快捷命令名称列，命令预览从固定位置开始。
 const NAME_COLUMN: f32 = 46.0;
 const LOOP_TAG_WIDTH: f32 = 36.0;
@@ -131,6 +133,19 @@ fn row_label(ui: &mut egui::Ui, width: f32, height: f32, text: RichText) -> egui
     .inner
 }
 
+/// 固定高度的横向行；`ui.horizontal` 会强制使用全局 28px 交互高度。
+fn horizontal_row<R>(
+    ui: &mut egui::Ui,
+    height: f32,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), height),
+        egui::Layout::left_to_right(egui::Align::Center),
+        add_contents,
+    )
+}
+
 /// 配置行：双行紧凑布局，无类型徽标。当前标签白底 + 左侧绿条，后台标签只留淡灰细条。
 pub(crate) fn profile_card(
     ui: &mut egui::Ui,
@@ -143,11 +158,17 @@ pub(crate) fn profile_card(
     let mut edit = false;
     let mut delete = false;
     let mut slot = egui::Rect::NOTHING;
+    let display_name = if profile.name.is_empty() {
+        profile.port_name.as_str()
+    } else {
+        profile.name.as_str()
+    };
+    let details_text = profile_meta(profile);
     let frame = egui::Frame::new()
         .fill(Color32::TRANSPARENT)
         .stroke(Stroke::NONE)
         .corner_radius(ROW_RADIUS)
-        .inner_margin(egui::Margin::symmetric(9, 2));
+        .inner_margin(egui::Margin::symmetric(9, 1));
     let bg = ui.painter().add(egui::Shape::Noop);
     let frame_response = ui
         .push_id(("profile-card", &profile.id), |ui| {
@@ -155,54 +176,51 @@ pub(crate) fn profile_card(
             frame.show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = 0.0;
-                ui.horizontal(|ui| {
+                horizontal_row(ui, PROFILE_NAME_HEIGHT, |ui| {
                     ui.spacing_mut().item_spacing.x = 7.0;
-                    let mut reserve = CARD_ACTIONS_WIDTH + 7.0;
-                    if connected {
-                        reserve += 15.0;
-                    }
-                    let name_width = (ui.available_width() - reserve).max(40.0);
-                    let name = row_label(
-                        ui,
-                        name_width,
-                        16.0,
-                        RichText::new(if profile.name.is_empty() {
-                            profile.port_name.as_str()
-                        } else {
-                            profile.name.as_str()
-                        })
-                        .size(12.5)
-                        .color(theme::text()),
+                    let name_width =
+                        (ui.available_width() - CARD_ACTIONS_WIDTH - 7.0).max(40.0);
+                    let name_color = if active || opened {
+                        theme::text()
+                    } else {
+                        theme::text_dim()
+                    };
+                    let name = tooltip(
+                        row_label(
+                            ui,
+                            name_width,
+                            PROFILE_NAME_HEIGHT,
+                            RichText::new(display_name).size(12.5).color(name_color),
+                        ),
+                        display_name,
                     );
                     if name.clicked() {
                         open = true;
                     }
-                    if connected {
-                        let (rect, _) =
-                            ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
-                        ui.painter().circle_filled(rect.center(), 2.5, theme::accent());
-                    }
                     ui.allocate_ui_with_layout(
-                        egui::vec2(ui.available_width(), 16.0),
+                        egui::vec2(ui.available_width(), PROFILE_NAME_HEIGHT),
                         egui::Layout::right_to_left(egui::Align::Center),
                         |ui| {
-                            // 只占位不绘制；悬停时再在占位区里画编辑/删除。
+                            // 只占位不绘制；连接状态与悬停操作共用右侧固定位置。
                             let (rect, _) = ui.allocate_exact_size(
-                                egui::vec2(CARD_ACTIONS_WIDTH, 16.0),
+                                egui::vec2(CARD_ACTIONS_WIDTH, PROFILE_NAME_HEIGHT),
                                 egui::Sense::hover(),
                             );
                             slot = rect;
                         },
                     );
                 });
-                let details = row_label(
-                    ui,
-                    ui.available_width(),
-                    14.0,
-                    RichText::new(profile_meta(profile))
-                        .size(10.5)
-                        .monospace()
-                        .color(theme::text_faint()),
+                let details = tooltip(
+                    row_label(
+                        ui,
+                        ui.available_width(),
+                        PROFILE_META_HEIGHT,
+                        RichText::new(&details_text)
+                            .size(10.5)
+                            .monospace()
+                            .color(theme::text_faint()),
+                    ),
+                    &details_text,
                 );
                 if details.clicked() {
                     open = true;
@@ -214,7 +232,7 @@ pub(crate) fn profile_card(
         .inner;
 
     let (fill, stroke_color) = if active {
-        (theme::elevated(), theme::line_soft())
+        (theme::elevated(), Color32::TRANSPARENT)
     } else if frame_response.hovered() {
         (theme::hover(), Color32::TRANSPARENT)
     } else {
@@ -236,9 +254,9 @@ pub(crate) fn profile_card(
         let color = if active {
             theme::accent()
         } else {
-            theme::muted().gamma_multiply(0.7)
+            theme::muted().gamma_multiply(0.85)
         };
-        let height = if active { 22.0 } else { 15.0 };
+        let height = if active { 20.0 } else { 13.0 };
         let bar = egui::Rect::from_center_size(
             egui::pos2(
                 frame_response.rect.left() + 1.5,
@@ -249,7 +267,12 @@ pub(crate) fn profile_card(
         ui.painter().rect_filled(bar, 1.0, color);
     }
 
-    if !slot.is_negative() && ui.rect_contains_pointer(frame_response.rect) {
+    let show_actions = !slot.is_negative() && ui.rect_contains_pointer(frame_response.rect);
+    if connected && !slot.is_negative() && !show_actions {
+        ui.painter()
+            .circle_filled(slot.center(), 2.5, theme::accent());
+    }
+    if show_actions {
         let (edit_rect, delete_rect) = card_action_rects(slot);
         if card_icon_button(
             ui,
@@ -317,13 +340,16 @@ pub(crate) fn macro_card(
             ui.set_width(ui.available_width());
             frame.show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
+                horizontal_row(ui, 16.0, |ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    let name = row_label(
-                        ui,
-                        NAME_COLUMN,
-                        16.0,
-                        RichText::new(&item.name).size(11.5).color(theme::text()),
+                    let name = tooltip(
+                        row_label(
+                            ui,
+                            NAME_COLUMN,
+                            16.0,
+                            RichText::new(&item.name).size(11.5).color(theme::text()),
+                        ),
+                        &item.name,
                     );
                     if name.clicked() {
                         send = true;
@@ -470,4 +496,49 @@ pub(crate) fn macro_card(
         return (clicked, false, false, false);
     }
     (false, edit, delete, toggle_loop)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_rows_keep_their_designed_height() {
+        let ctx = egui::Context::default();
+        theme::set_mode(theme::Mode::Light);
+        theme::apply(&ctx);
+        let mut heights = (0.0, 0.0);
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(500.0, 400.0),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    let profile = Profile::default();
+                    let top = ui.cursor().min.y;
+                    profile_card(ui, &profile, false, false, false);
+                    heights.0 = ui.cursor().min.y - top;
+
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    let item = Macro {
+                        id: String::new(),
+                        name: String::new(),
+                        payload: String::new(),
+                        format: "text".into(),
+                        append: "crlf".into(),
+                        loop_ms: None,
+                    };
+                    let top = ui.cursor().min.y;
+                    macro_card(ui, &item, false);
+                    heights.1 = ui.cursor().min.y - top;
+                });
+            },
+        );
+        assert_eq!(heights, (32.5, 21.0));
+    }
 }

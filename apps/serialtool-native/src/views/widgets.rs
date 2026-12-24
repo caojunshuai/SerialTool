@@ -269,22 +269,38 @@ pub(crate) fn section_header(ui: &mut egui::Ui, title: &str, count: usize) -> bo
                 RichText::new(count.to_string())
                     .size(10.0)
                     .monospace()
-                    .color(theme::text_faint()),
+                    .color(theme::muted()),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(5.0);
                 let (rect, response) =
-                    ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::click());
-                if response.hovered() {
+                    ui.allocate_exact_size(egui::vec2(24.0, 22.0), egui::Sense::click());
+                let hovered = response.hovered();
+                if hovered {
                     ui.painter().rect_filled(rect, 5.0, theme::hover());
                 }
-                ui.painter().text(
-                    rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    "+",
-                    FontId::new(16.0, FontFamily::Proportional),
-                    theme::text_faint(),
+                let color = if hovered {
+                    theme::text()
+                } else {
+                    theme::muted()
+                };
+                let stroke = Stroke::new(1.2_f32, color);
+                let center = rect.center();
+                ui.painter().line_segment(
+                    [
+                        egui::pos2(center.x - 4.5, center.y),
+                        egui::pos2(center.x + 4.5, center.y),
+                    ],
+                    stroke,
                 );
+                ui.painter().line_segment(
+                    [
+                        egui::pos2(center.x, center.y - 4.5),
+                        egui::pos2(center.x, center.y + 4.5),
+                    ],
+                    stroke,
+                );
+                let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
                 if tooltip(response, "新增").clicked() {
                     add = true;
                 }
